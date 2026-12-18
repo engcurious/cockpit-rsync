@@ -17,7 +17,9 @@ class TestApplication(testlib.MachineCase):
 
         self.login_and_go("/rsync")
         b.wait_text("#app h1", "rsync")
-        b.wait_text("#app p", "File synchronization is not yet available.")
+        b.wait_text("#app h2", "No rsync jobs created in Cockpit")
+        b.wait_in_text("#app main", "Create a job to synchronize files from one or more sources to a destination.")
+        b.wait_text("#app main button:disabled", "Create job")
 
         # change language to German
         b.switch_to_top()
@@ -26,7 +28,7 @@ class TestApplication(testlib.MachineCase):
         b.click("button.display-language-menu")
         b.wait_popup('display-language-modal')
         b.click("#display-language-modal [data-value='de-de'] button")
-        b.click("#display-language-modal button.pf-m-primary")
+        b.click("#display-language-modal footer button:contains('Select')")
         b.wait_visible("#content")
         b.wait_text("#host-apps a[href='/rsync']", "rsync")
         self.assertIn("rsync", b.call_js_func("ph_text", "head title"))
@@ -34,7 +36,10 @@ class TestApplication(testlib.MachineCase):
         b.go("/rsync")
         b.enter_page("/rsync")
         b.wait_text("#app h1", "rsync")
-        b.wait_text("#app p", "Dateisynchronisierung ist noch nicht verfügbar.")
+        b.wait_text("#app h2", "Keine in Cockpit erstellten rsync-Aufträge")
+        b.wait_in_text("#app main", "Erstellen Sie einen Auftrag, um Dateien aus einer oder mehreren Quellen "
+                       "mit einem Ziel zu synchronisieren.")
+        b.wait_text("#app main button:disabled", "Auftrag erstellen")
 
 
 if __name__ == '__main__':

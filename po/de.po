@@ -12,14 +12,22 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20 src/manifest.json:0 src/app.tsx:18
+#: src/index.html:20 src/manifest.json:0 src/app.tsx:21
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:5
 msgid "rsync"
 msgstr "rsync"
 
-#: src/app.tsx:19
-msgid "File synchronization is not yet available."
-msgstr "Dateisynchronisierung ist noch nicht verfügbar."
+#: src/app.tsx:24
+msgid "No rsync jobs created in Cockpit"
+msgstr "Keine in Cockpit erstellten rsync-Aufträge"
+
+#: src/app.tsx:26
+msgid "Create a job to synchronize files from one or more sources to a destination."
+msgstr "Erstellen Sie einen Auftrag, um Dateien aus einer oder mehreren Quellen mit einem Ziel zu synchronisieren."
+
+#: src/app.tsx:29
+msgid "Create job"
+msgstr "Auftrag erstellen"
 
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:6
 msgid "File synchronization with rsync"
