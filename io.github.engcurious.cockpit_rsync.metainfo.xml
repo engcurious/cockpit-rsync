@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="addon">
+  <id>io.github.engcurious.cockpit_rsync</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>rsync</name>
+  <summary>File synchronization with rsync</summary>
+  <description>
+    <p>This Cockpit add-on provides a page for rsync. File synchronization is not yet available.</p>
+  </description>
+  <extends>org.cockpit_project.cockpit</extends>
+  <launchable type="cockpit-manifest">rsync</launchable>
+  <url type="homepage">https://github.com/engcurious/cockpit-rsync</url>
+  <url type="bugtracker">https://github.com/engcurious/cockpit-rsync/issues</url>
+  <developer id="io.github.engcurious">
+    <name>engcurious</name>
+  </developer>
+</component>

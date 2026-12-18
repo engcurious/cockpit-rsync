@@ -1,15 +1,15 @@
-pkgname=cockpit-starter-kit
+pkgname=cockpit-rsync
 pkgver=VERSION
 pkgrel=1
-pkgdesc='Cockpit Starter Kit Example Module'
+pkgdesc='Cockpit interface for rsync'
 arch=('x86_64')
-url='https://github.com/cockpit-project/starter-kit'
+url='https://github.com/engcurious/cockpit-rsync'
 license=(LGPL)
 source=("SOURCE" "NODE_CACHE")
 sha256sums=('SKIP' 'SKIP')
 
 package() {
-  depends=(cockpit)
+  depends=(cockpit rsync)
   cd $pkgname
   ln -sf ../node_modules
   rm -rf dist runtime-npm-modules.txt metafile.json

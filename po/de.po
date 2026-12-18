@@ -1,10 +1,8 @@
-# starter-kit German translations
-#, fuzzy
+# German translations for cockpit-rsync
 msgid ""
 msgstr ""
-"Project-Id-Version: starter-kit 1.0\n"
-"Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2022-03-09 16:09+0100\n"
+"Project-Id-Version: cockpit-rsync\n"
+"Report-Msgid-Bugs-To: https://github.com/engcurious/cockpit-rsync/issues\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -14,26 +12,19 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20
-msgid "Cockpit Starter Kit"
-msgstr "Cockpit Bausatz"
+#: src/index.html:20 src/manifest.json:0 src/app.tsx:18
+#: io.github.engcurious.cockpit_rsync.metainfo.xml:5
+msgid "rsync"
+msgstr "rsync"
 
-#: src/app.jsx:43
-msgid "Running on $0"
-msgstr "Läuft auf $0"
+#: src/app.tsx:19
+msgid "File synchronization is not yet available."
+msgstr "Dateisynchronisierung ist noch nicht verfügbar."
 
-#: org.cockpit-project.starter-kit.metainfo.xml:6
-msgid "Scaffolding for a cockpit module"
-msgstr "Gerüst für ein Cockpit-Modul"
+#: io.github.engcurious.cockpit_rsync.metainfo.xml:6
+msgid "File synchronization with rsync"
+msgstr "Dateisynchronisierung mit rsync"
 
-#: org.cockpit-project.starter-kit.metainfo.xml:8
-msgid "Scaffolding for a cockpit module."
-msgstr "Gerüst für ein Cockpit-Modul."
-
-#: src/manifest.json:0 org.cockpit-project.starter-kit.metainfo.xml:5
-msgid "Starter Kit"
-msgstr "Bausatz"
-
-#: src/app.jsx:29
-msgid "Unknown"
-msgstr "Unbekannt"
+#: io.github.engcurious.cockpit_rsync.metainfo.xml:8
+msgid "This Cockpit add-on provides a page for rsync. File synchronization is not yet available."
+msgstr "Diese Cockpit-Erweiterung bietet eine Seite für rsync. Dateisynchronisierung ist noch nicht verfügbar."

@@ -1,17 +1,17 @@
-Name: cockpit-starter-kit
+Name: cockpit-rsync
 Version: %{VERSION}
 Release: 1%{?dist}
-Summary: Cockpit Starter Kit Example Module
+Summary: Cockpit interface for rsync
 License: LGPL-2.1-or-later
-URL:     https://github.com/cockpit-project/starter-kit
+URL:     https://github.com/engcurious/cockpit-rsync
 
 # distributions which ship nodejs-esbuild can rebuild the bundle during package build
 %if 0%{?fedora} >= 42
 %define rebuild_bundle 1
 %endif
 
-Source0: https://github.com/cockpit-project/starter-kit/releases/download/%{version}/%{name}-%{version}.tar.xz
-Source1: https://github.com/cockpit-project/starter-kit/releases/download/%{version}/%{name}-node-%{version}.tar.xz
+Source0: https://github.com/engcurious/cockpit-rsync/releases/download/%{version}/%{name}-%{version}.tar.xz
+Source1: https://github.com/engcurious/cockpit-rsync/releases/download/%{version}/%{name}-node-%{version}.tar.xz
 
 BuildArch: noarch
 %if ! 0%{?suse_version}
@@ -34,11 +34,13 @@ BuildRequires: nodejs-esbuild
 %endif
 
 Requires: cockpit-bridge
+Requires: rsync
 
 %{NPM_PROVIDES}
 
 %description
-Cockpit Starter Kit Example Module
+This Cockpit add-on provides a page for rsync.
+File synchronization is not yet available.
 
 %prep
 %autosetup -n %{name}
