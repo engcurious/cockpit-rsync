@@ -12,112 +12,121 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20 src/app.tsx:32 src/app.tsx:36 src/manifest.json:0
+#: src/index.html:20 src/app.tsx:40 src/app.tsx:47 src/manifest.json:0
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:5
 msgid "rsync"
 msgstr "rsync"
 
-#: src/app.tsx:26 src/add-connection-dialog.tsx:35
-msgid "Add connection"
-msgstr "Verbindung hinzufügen"
-
-#: src/app.tsx:37
+#: src/app.tsx:49
 msgid "Tasks"
 msgstr "Aufgaben"
 
-#: src/app.tsx:38
+#: src/app.tsx:50
 msgid "No rsync tasks created in Cockpit"
 msgstr "Keine in Cockpit erstellten rsync-Aufgaben"
 
-#: src/app.tsx:40
+#: src/app.tsx:52
 msgid "Create a task to synchronize files from one or more sources to a destination."
 msgstr "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen mit einem Ziel zu synchronisieren."
 
-#: src/app.tsx:43
+#: src/app.tsx:55
 msgid "Create task"
 msgstr "Aufgabe erstellen"
 
-#: src/app.tsx:47
+#: src/app.tsx:59 src/add-connection.tsx:25
 msgid "Connections"
 msgstr "Verbindungen"
 
-#: src/app.tsx:48
+#: src/app.tsx:60
 msgid "No connections"
 msgstr "Keine Verbindungen"
 
-#: src/app.tsx:50
+#: src/app.tsx:62
 msgid "Add a connection to a remote machine to use it in synchronization tasks."
 msgstr "Fügen Sie eine Verbindung zu einem entfernten Rechner hinzu, um sie für Synchronisierungsaufgaben zu verwenden."
 
-#: src/add-connection-dialog.tsx:34
-msgid "Close"
-msgstr "Schließen"
+#: src/app.tsx:66 src/add-connection.tsx:26 src/add-connection.tsx:30
+#: src/add-connection.tsx:83
+msgid "Add connection"
+msgstr "Verbindung hinzufügen"
 
-#: src/add-connection-dialog.tsx:38
+#: src/add-connection.tsx:24
+msgid "Breadcrumb"
+msgstr "Brotkrumennavigation"
+
+#: src/add-connection.tsx:34
+msgid "Connection details"
+msgstr "Verbindungsdetails"
+
+#: src/add-connection.tsx:35
 msgid "Name"
 msgstr "Name"
 
-#: src/add-connection-dialog.tsx:41
+#: src/add-connection.tsx:38
 msgid "Type"
 msgstr "Typ"
 
-#: src/add-connection-dialog.tsx:44
+#: src/add-connection.tsx:41
 msgid "Rsync daemon"
 msgstr "Rsync-Daemon"
 
-#: src/add-connection-dialog.tsx:47
+#: src/add-connection.tsx:44
 msgid "Host"
 msgstr "Host"
 
-#: src/add-connection-dialog.tsx:51
+#: src/add-connection.tsx:48
 msgid "Enter a hostname, IP address or SSH alias."
 msgstr "Geben Sie einen Hostnamen, eine IP-Adresse oder einen SSH-Alias ein."
 
-#: src/add-connection-dialog.tsx:55
+#: src/add-connection.tsx:52
 msgid "Port"
 msgstr "Port"
 
-#: src/add-connection-dialog.tsx:56
+#: src/add-connection.tsx:53
 msgid "Default"
 msgstr "Standard"
 
-#: src/add-connection-dialog.tsx:58
+#: src/add-connection.tsx:55
 msgid "User"
 msgstr "Benutzer"
 
-#: src/add-connection-dialog.tsx:59
+#: src/add-connection.tsx:56
 msgid "Use SSH configuration"
 msgstr "SSH-Konfiguration verwenden"
 
-#: src/add-connection-dialog.tsx:61
+#: src/add-connection.tsx:59
 msgid "Authentication"
 msgstr "Authentifizierung"
 
-#: src/add-connection-dialog.tsx:64
+#: src/add-connection.tsx:60
+msgid "Method"
+msgstr "Methode"
+
+#: src/add-connection.tsx:66
 msgid "SSH configuration"
 msgstr "SSH-Konfiguration"
 
-#: src/add-connection-dialog.tsx:65
+#: src/add-connection.tsx:67
 msgid "SSH identity file"
 msgstr "SSH-Identitätsdatei"
 
-#: src/add-connection-dialog.tsx:67
+#: src/add-connection.tsx:68
 msgid "Password"
 msgstr "Passwort"
 
-#: src/add-connection-dialog.tsx:69
+#: src/add-connection.tsx:72
 msgid "Identity file"
 msgstr "Identitätsdatei"
 
-#: src/add-connection-dialog.tsx:73
+#: src/add-connection.tsx:76
+msgid "Connection test"
+msgstr "Verbindungstest"
+
+#: src/add-connection.tsx:78
 msgid "Test connection"
 msgstr "Verbindung testen"
 
-#: src/add-connection-dialog.tsx:78
-msgid "Add"
-msgstr "Hinzufügen"
-
-#: src/add-connection-dialog.tsx:79
+#: src/add-connection.tsx:86
 msgid "Cancel"
 msgstr "Abbrechen"
 

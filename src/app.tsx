@@ -15,25 +15,37 @@ import { ServerIcon } from '@patternfly/react-icons/dist/esm/icons/server-icon.j
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
 
 import cockpit from 'cockpit';
-import { useDialogs } from 'dialogs.jsx';
+import { usePageLocation } from 'hooks';
 
-import { AddConnectionDialog } from './add-connection-dialog.jsx';
+import { AddConnectionPage } from './add-connection.jsx';
 
 const _ = cockpit.gettext;
 
-const AddConnectionButton = () => {
-    const Dialogs = useDialogs();
-    return <Button variant="primary" onClick={() => Dialogs.show(<AddConnectionDialog />)}>{_("Add connection")}</Button>;
+export const Application = () => {
+    const { path } = usePageLocation();
+    const route = path.join("/");
+
+    return (
+        <Page className='pf-m-no-sidebar'>
+            {route === "connections/add"
+                ? <AddConnectionPage />
+                : <Overview activeTab={route === "connections" ? "connections" : "tasks"} />}
+        </Page>
+    );
 };
 
-export const Application = () => (
-    <Page className='pf-m-no-sidebar'>
+const Overview = ({ activeTab }: { activeTab: string }) => (
+    <>
         <PageSection hasBodyWrapper={false}>
             <Title headingLevel="h1">{_("rsync")}</Title>
         </PageSection>
         <PageSection isFilled hasBodyWrapper={false}>
             <Stack>
-                <Tabs defaultActiveKey="tasks" aria-label={_("rsync")}>
+                <Tabs
+                    activeKey={activeTab}
+                    onSelect={(_, key) => cockpit.location.go(key === "connections" ? "/connections" : "/")}
+                    aria-label={_("rsync")}
+                >
                     <Tab eventKey="tasks" title={<TabTitleText>{_("Tasks")}</TabTitleText>} className="pf-m-fill">
                         <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("No rsync tasks created in Cockpit")}>
                             <EmptyStateBody>
@@ -50,12 +62,14 @@ export const Application = () => (
                                 {_("Add a connection to a remote machine to use it in synchronization tasks.")}
                             </EmptyStateBody>
                             <EmptyStateFooter>
-                                <AddConnectionButton />
+                                <Button variant="primary" onClick={() => cockpit.location.go("/connections/add")}>
+                                    {_("Add connection")}
+                                </Button>
                             </EmptyStateFooter>
                         </EmptyState>
                     </Tab>
                 </Tabs>
             </Stack>
         </PageSection>
-    </Page>
+    </>
 );
