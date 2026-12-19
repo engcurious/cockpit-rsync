@@ -12,99 +12,115 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20 src/app.tsx:56 src/app.tsx:63 src/manifest.json:0
+#: src/index.html:20 src/app.tsx:59 src/app.tsx:66 src/manifest.json:0
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:5
 msgid "rsync"
 msgstr "rsync"
 
-#: src/app.tsx:65
+#: src/app.tsx:68
 msgid "Tasks"
 msgstr "Aufgaben"
 
-#: src/app.tsx:66
+#: src/app.tsx:69
 msgid "No rsync tasks created in Cockpit"
 msgstr "Keine in Cockpit erstellten rsync-Aufgaben"
 
-#: src/app.tsx:68
+#: src/app.tsx:71
 msgid "Create a task to synchronize files from one or more sources to a destination."
 msgstr "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen mit einem Ziel zu synchronisieren."
 
-#: src/app.tsx:71
+#: src/app.tsx:74
 msgid "Create task"
 msgstr "Aufgabe erstellen"
 
-#: src/app.tsx:75 src/app.tsx:132 src/app.tsx:136 src/add-connection.tsx:78
+#: src/app.tsx:78 src/app.tsx:135 src/app.tsx:139 src/add-connection.tsx:78
 msgid "Connections"
 msgstr "Verbindungen"
 
-#: src/app.tsx:97
+#: src/app.tsx:100
 msgid "Loading connections"
 msgstr "Verbindungen werden geladen"
 
-#: src/app.tsx:101 src/add-connection.tsx:79 src/add-connection.tsx:83
+#: src/app.tsx:104 src/add-connection.tsx:79 src/add-connection.tsx:83
 #: src/add-connection.tsx:174
 msgid "Add connection"
 msgstr "Verbindung hinzufügen"
 
-#: src/app.tsx:109
+#: src/app.tsx:112
 msgid "No connections"
 msgstr "Keine Verbindungen"
 
-#: src/app.tsx:111
+#: src/app.tsx:114
 msgid "Add a connection to a remote machine to use it in synchronization tasks."
 msgstr "Fügen Sie eine Verbindung zu einem entfernten Rechner hinzu, um sie für Synchronisierungsaufgaben zu verwenden."
 
-#: src/app.tsx:121
+#: src/app.tsx:124
 msgid "The connection was saved but could not be verified. Check the list before adding it again."
 msgstr "Die Verbindung wurde gespeichert, konnte aber nicht überprüft werden. Prüfen Sie die Liste, bevor Sie sie erneut hinzufügen."
 
-#: src/app.tsx:123
+#: src/app.tsx:126
 msgid "The connection was saved, but its temporary file could not be removed."
 msgstr "Die Verbindung wurde gespeichert, aber die temporäre Datei konnte nicht entfernt werden."
 
-#: src/app.tsx:125
+#: src/app.tsx:128
 msgid "The connection was saved, but it may not survive a system crash."
 msgstr "Die Verbindung wurde gespeichert, könnte aber bei einem Systemabsturz verloren gehen."
 
-#: src/app.tsx:126
+#: src/app.tsx:129
 msgid "Could not load connections. Check access to your configuration directory."
 msgstr "Die Verbindungen konnten nicht geladen werden. Überprüfen Sie den Zugriff auf Ihr Konfigurationsverzeichnis."
 
-#: src/app.tsx:128
+#: src/app.tsx:131
 msgid "Some connection profiles are invalid or unreadable."
 msgstr "Einige Verbindungsprofile sind ungültig oder nicht lesbar."
 
-#: src/app.tsx:138 src/add-connection.tsx:88
+#: src/app.tsx:142 src/add-connection.tsx:88
 msgid "Name"
 msgstr "Name"
 
-#: src/app.tsx:138 src/add-connection.tsx:98
+#: src/app.tsx:142 src/add-connection.tsx:98
 msgid "Type"
 msgstr "Typ"
 
-#: src/app.tsx:138 src/add-connection.tsx:104
+#: src/app.tsx:142 src/add-connection.tsx:104
 msgid "Host"
 msgstr "Host"
 
-#: src/app.tsx:138 src/add-connection.tsx:116
+#: src/app.tsx:142 src/add-connection.tsx:116
 msgid "Port"
 msgstr "Port"
 
-#: src/app.tsx:138 src/add-connection.tsx:126
+#: src/app.tsx:142 src/add-connection.tsx:126
 msgid "User"
 msgstr "Benutzer"
 
-#: src/app.tsx:141 src/add-connection.tsx:100
+#: src/app.tsx:143
+msgid "Actions"
+msgstr "Aktionen"
+
+#: src/app.tsx:148 src/add-connection.tsx:100
 msgid "SSH"
 msgstr "SSH"
 
-#: src/app.tsx:141 src/add-connection.tsx:118
+#: src/app.tsx:148 src/add-connection.tsx:118
 msgid "Default"
 msgstr "Standard"
 
-#: src/app.tsx:142 src/add-connection.tsx:145
+#: src/app.tsx:149 src/add-connection.tsx:145
 msgid "SSH configuration"
 msgstr "SSH-Konfiguration"
+
+#: src/app.tsx:157
+msgid "Actions for $0"
+msgstr "Aktionen für $0"
+
+#: src/app.tsx:162
+msgid "Edit"
+msgstr "Bearbeiten"
+
+#: src/app.tsx:163
+msgid "Delete"
+msgstr "Löschen"
 
 #: src/add-connection.tsx:34
 msgid "Enter a name."

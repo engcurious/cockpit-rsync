@@ -237,6 +237,19 @@ class TestApplication(testlib.MachineCase):
         for value in ("backup.example.org", "2222", "archive"):
             b.wait_in_text(f"{rows}:contains('Backup')", value)
         self.assertNotIn("test-identity", b.text("#app"))
+        b.wait_count(f"{rows} td:last-child button:enabled", 2)
+        items = '[role="menu"] [role="menuitem"]'
+        for name in ("Home NAS", "Backup"):
+            toggle = f'{rows} td:last-child button[aria-label="Actions for {name}"]'
+            b.click(toggle)
+            b.wait_attr(toggle, "aria-expanded", "true")
+            b.wait_count(items, 2)
+            for index, action in enumerate(("Edit", "Delete"), 1):
+                b.wait_text(f'[role="menu"] li:nth-child({index}) [role="menuitem"]:disabled', action)
+            b.key("Escape")
+            b.wait_attr(toggle, "aria-expanded", "false")
+            b.wait_not_present(items)
+
         profiles = json.loads(m.execute(
             f"cd {directory} && python3 -c 'import json, pathlib; "
             'print(json.dumps([json.loads(p.read_text()) for p in pathlib.Path().glob("*.json")]))\''

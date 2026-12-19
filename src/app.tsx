@@ -9,13 +9,16 @@ import { Alert } from '@patternfly/react-core/dist/esm/components/Alert/index.js
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Card, CardHeader, CardTitle } from '@patternfly/react-core/dist/esm/components/Card/index.js';
 import { EmptyState, EmptyStateBody, EmptyStateFooter } from '@patternfly/react-core/dist/esm/components/EmptyState/index.js';
+import { MenuToggle } from '@patternfly/react-core/dist/esm/components/MenuToggle/index.js';
 import { Page, PageSection } from '@patternfly/react-core/dist/esm/components/Page/index.js';
 import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { Tab, Tabs, TabTitleText } from '@patternfly/react-core/dist/esm/components/Tabs/index.js';
 import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
+import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
 import { ServerIcon } from '@patternfly/react-icons/dist/esm/icons/server-icon.js';
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
+import { ActionsColumn } from '@patternfly/react-table';
 
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
@@ -135,11 +138,34 @@ const Connections = ({ created }: { created: CreateConnectionResult | null }) =>
                 <ListingTable
                     aria-label={_("Connections")}
                     variant="compact"
-                    columns={[{ title: _("Name"), header: true }, _("Type"), _("Host"), _("Port"), _("User")]}
+                    columns={[
+                        { title: _("Name"), header: true }, _("Type"), _("Host"), _("Port"), _("User"),
+                        { title: "", props: { screenReaderText: _("Actions") } }
+                    ]}
                     rows={list.connections.map((connection: Connection) => ({
                         props: { key: connection.id },
-                        columns: [connection.name, _("SSH"), connection.host, connection.port ?? _("Default"),
-                            connection.user ?? _("SSH configuration")]
+                        columns: [
+                            connection.name, _("SSH"), connection.host, connection.port ?? _("Default"),
+                            connection.user ?? _("SSH configuration"),
+                            {
+                                props: { isActionCell: true },
+                                title: (
+                                    <ActionsColumn
+                                        actionsToggle={({ toggleRef, onToggle, isOpen }) => (
+                                            <MenuToggle
+                                                ref={toggleRef} variant="plain" icon={<EllipsisVIcon />}
+                                                aria-label={cockpit.format(_("Actions for $0"), connection.name)}
+                                                onClick={onToggle} isExpanded={isOpen}
+                                            />
+                                        )}
+                                        items={[
+                                            { title: _("Edit"), isDisabled: true },
+                                            { title: _("Delete"), isDisabled: true }
+                                        ]}
+                                    />
+                                )
+                            }
+                        ]
                     }))}
                 />}
             </Card>}
