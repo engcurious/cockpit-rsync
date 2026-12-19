@@ -21,6 +21,7 @@ import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons/dist/esm/ico
 import cockpit from 'cockpit';
 import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
+import { Preview } from './preview.js';
 
 const _ = cockpit.gettext;
 
@@ -47,7 +48,9 @@ const TaskCheckbox = ({ label, help, ...props }: Omit<CheckboxProps, "ref" | "la
 
 const withoutTrailingSlashes = (path: string) => path.replace(/\/+$/, "") || "/";
 
-const FolderInput = ({ browseLabel, source, ...inputProps }: {
+const FolderInput = ({ browseLabel, source, path, setPath, ...inputProps }: {
+    path: string;
+    setPath: (value: string) => void;
     id: string;
     'aria-label'?: string;
     browseLabel: string;
@@ -55,7 +58,6 @@ const FolderInput = ({ browseLabel, source, ...inputProps }: {
     autoFocus?: boolean;
 }) => {
     const dialogs = useDialogs();
-    const [path, setPath] = useState("");
     const directory = source && path ? withoutTrailingSlashes(path) : path;
 
     const browse = () => dialogs.show(
@@ -91,28 +93,29 @@ const FolderInput = ({ browseLabel, source, ...inputProps }: {
     );
 };
 
-const SourcePaths = () => {
-    const [ids, setIds] = useState([0]);
+type Source = { id: number; path: string };
 
+const SourcePaths = ({ sources, setSources }: { sources: Source[]; setSources: (sources: Source[]) => void }) => {
     const remove = (index: number) => {
-        const next = ids[index + 1] ?? ids[index - 1];
-        document.getElementById(`task-source-${next}`)?.focus();
-        setIds(ids.filter(id => id !== ids[index]));
+        const next = sources[index + 1] ?? sources[index - 1];
+        document.getElementById(`task-source-${next.id}`)?.focus();
+        setSources(sources.filter((_, i) => i !== index));
     };
 
     return (
-        <FormGroup label={_("Paths")} fieldId={`task-source-${ids[0]}`} isRequired>
+        <FormGroup label={_("Paths")} fieldId={`task-source-${sources[0].id}`} isRequired>
             <Stack hasGutter>
-                {ids.map((id, index) => (
+                {sources.map(({ id, path }, index) => (
                     <Split key={id}>
                         <SplitItem isFilled>
                             <FolderInput
                                 id={`task-source-${id}`} source autoFocus={id !== 0}
+                                path={path} setPath={value => setSources(sources.map(s => s.id === id ? { id, path: value } : s))}
                                 aria-label={cockpit.format(_("Source path $0"), index + 1)}
                                 browseLabel={cockpit.format(_("Browse for source folder $0"), index + 1)}
                             />
                         </SplitItem>
-                        {ids.length > 1 &&
+                        {sources.length > 1 &&
                         <SplitItem>
                             <Button
                                 variant="plain" icon={<MinusCircleIcon />} onClick={() => remove(index)}
@@ -122,7 +125,7 @@ const SourcePaths = () => {
                     </Split>
                 ))}
                 <div>
-                    <Button variant="link" isInline onClick={() => setIds([...ids, ids[ids.length - 1] + 1])}>
+                    <Button variant="link" isInline onClick={() => setSources([...sources, { id: sources[sources.length - 1].id + 1, path: "" }])}>
                         {_("Add source")}
                     </Button>
                 </div>
@@ -142,6 +145,22 @@ export const CreateTaskPage = () => (
         <PageSection hasBodyWrapper={false}>
             <Title headingLevel="h1">{_("Create task")}</Title>
         </PageSection>
+        <TaskForm />
+    </WithDialogs>
+);
+
+const TaskForm = () => {
+    const dialogs = useDialogs();
+    const [sources, setSources] = useState([{ id: 0, path: "" }]);
+    const [destination, setDestination] = useState("");
+    const [recursive, setRecursive] = useState(true);
+    const [times, setTimes] = useState(true);
+    const [perms, setPerms] = useState(false);
+    const [links, setLinks] = useState(false);
+    const paths = sources.map(s => s.path);
+    const ready = recursive && [...paths, destination].every(path => path.startsWith("/"));
+
+    return (
         <PageSection isFilled hasBodyWrapper={false}>
             <Form isHorizontal isWidthLimited onSubmit={event => event.preventDefault()}>
                 <FormSection title={_("Task details")} titleElement="h2">
@@ -151,30 +170,35 @@ export const CreateTaskPage = () => (
                 </FormSection>
                 <FormSection title={_("Source")} titleElement="h2">
                     <MachineSelect id="task-source-machine" />
-                    <SourcePaths />
+                    <SourcePaths sources={sources} setSources={setSources} />
                 </FormSection>
                 <FormSection title={_("Destination")} titleElement="h2">
                     <MachineSelect id="task-destination-machine" />
                     <FormGroup label={_("Path")} fieldId="task-destination" isRequired>
-                        <FolderInput id="task-destination" browseLabel={_("Browse for destination folder")} />
+                        <FolderInput id="task-destination" path={destination} setPath={setDestination} browseLabel={_("Browse for destination folder")} />
                     </FormGroup>
                 </FormSection>
                 <FormSection title={_("Synchronization options")} titleElement="h2">
                     <FormGroup isStack>
                         <TaskCheckbox
-                            id="task-recursive" label={_("Include subdirectories")} defaultChecked
+                            id="task-recursive" label={_("Include subdirectories")} isChecked={recursive}
+                            onChange={(_, checked) => setRecursive(checked)}
+                            description={!recursive && _("Directory previews require Include subdirectories.")}
                             help={_("Copy files from this folder and all its subdirectories.")}
                         />
                         <TaskCheckbox
-                            id="task-times" label={_("Preserve modification times")} defaultChecked
+                            id="task-times" label={_("Preserve modification times")} isChecked={times}
+                            onChange={(_, checked) => setTimes(checked)}
                             help={_("Keep the original modification date and time of transferred files.")}
                         />
                         <TaskCheckbox
                             id="task-permissions" label={_("Preserve permissions")}
+                            isChecked={perms} onChange={(_, checked) => setPerms(checked)}
                             help={_("Keep the original file and directory permission settings.")}
                         />
                         <TaskCheckbox
                             id="task-links" label={_("Preserve symbolic links")}
+                            isChecked={links} onChange={(_, checked) => setLinks(checked)}
                             help={_("Copy symbolic links as links instead of copying the files they point to.")}
                         />
                         <TaskCheckbox
@@ -185,10 +209,18 @@ export const CreateTaskPage = () => (
                 </FormSection>
                 <Flex>
                     <Button variant="primary" type="submit" isDisabled>{_("Create")}</Button>
-                    <Button variant="secondary" isDisabled>{_("Preview changes")}</Button>
+                    <Button
+                        variant="secondary" isDisabled={!ready}
+                        onClick={() => {
+                            if (!dialogs.isActive())
+                                dialogs.show(<Preview request={{ sources: paths, destination, recursive, times, perms, links }} />);
+                        }}
+                    >
+                        {_("Preview changes")}
+                    </Button>
                     <Button variant="link" onClick={() => cockpit.location.go("/")}>{_("Cancel")}</Button>
                 </Flex>
             </Form>
         </PageSection>
-    </WithDialogs>
-);
+    );
+};

@@ -204,6 +204,38 @@ class TestApplication(testlib.MachineCase):
         b.click("#app form button:contains('Abbrechen')")
         b.wait_text(selected, "Verbindungen")
 
+    def testPreview(self):
+        b = self.browser
+        root = self.machine.execute("mktemp -d").strip()
+        self.addCleanup(self.machine.execute, f"rm -r {root}")
+        self.machine.execute(f"chmod 755 {root}; mkdir {root}/src {root}/dst; touch {root}/src/file")
+        self.login_and_go("/rsync", superuser=False)
+        b.click("#app button:contains('Create task')")
+        trigger = "#app button:contains('Preview changes')"
+        dialog = "[role=dialog]"
+        b.set_input_text("#task-source-0", f"{root}/src/")
+        b.wait_visible(f"{trigger}:disabled")
+        b.set_input_text("#task-destination", f"{root}/dst")
+        b.click("#task-recursive")
+        b.wait_visible(f"{trigger}:disabled")
+        b.wait_in_text("#app", "Directory previews require Include subdirectories.")
+        b.click("#task-recursive")
+        b.click("#task-times")
+        b.click(trigger)
+        b.wait_in_text(dialog, "This is a preview. No files have been modified.")
+        b.wait_in_text(f"{dialog} table", "file")
+        b.click(f"{dialog} button:contains('Rsync command')")
+        b.wait_in_text(f"{dialog} code:contains('--dry-run')", f"--recursive -- {root}/src/ {root}/dst")
+        b.click(f"{dialog} button:contains('Close')")
+        b.wait_visible(f"{trigger}:focus")
+        b.wait_val("#task-name", "")
+        b.wait_val("#task-source-0", f"{root}/src/")
+        b.wait_visible("#task-times:not(:checked)")
+        b.set_input_text("#task-destination", f"{root}/src")
+        b.click(trigger)
+        b.wait_in_text(dialog, "Source and destination directories must not overlap.")
+        self.machine.execute(f"test ! -e {root}/dst/file")
+
     def testCreateTask(self):
         b = self.browser
         self.login_and_go("/rsync", superuser=False)

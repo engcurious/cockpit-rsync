@@ -1,7 +1,10 @@
 # cockpit-rsync
 
-A Cockpit interface for rsync. The current page is a placeholder; file
-synchronization is not yet implemented.
+A Cockpit interface for rsync. On **Create task**, use **Preview changes**
+to compare existing, non-overlapping local directories without writing files.
+Include subdirectories must be enabled. A trailing slash copies only the
+source directory's contents in the preview. Totals cover all changes; the
+table shows the first 100. Saving tasks and synchronizing are not yet available.
 
 Development requires Cockpit, rsync, Node.js, npm, gettext and make.
 Run `make` to build, then `make devel-install` to link the page into your

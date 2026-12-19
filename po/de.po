@@ -346,6 +346,128 @@ msgstr "Erstellen"
 msgid "Preview changes"
 msgstr "Änderungen anzeigen"
 
+#: src/create-task.tsx:186 src/preview.tsx:24
+msgid "Directory previews require Include subdirectories."
+msgstr "Für die Verzeichnisvorschau muss „Unterverzeichnisse einbeziehen“ aktiviert sein."
+
+#: src/preview.tsx:20
+msgid "Invalid preview options."
+msgstr "Ungültige Vorschauoptionen."
+
+#: src/preview.tsx:21
+msgid "Enter absolute local paths."
+msgstr "Geben Sie absolute lokale Pfade ein."
+
+#: src/preview.tsx:22
+msgid "The path is not a directory."
+msgstr "Der Pfad ist kein Verzeichnis."
+
+#: src/preview.tsx:23
+msgid "Cannot access the directory."
+msgstr "Auf das Verzeichnis kann nicht zugegriffen werden."
+
+#: src/preview.tsx:25
+msgid "Source and destination directories must not overlap."
+msgstr "Quell- und Zielverzeichnisse dürfen sich nicht überschneiden."
+
+#: src/preview.tsx:26
+msgid "Unexpected or incomplete rsync output."
+msgstr "Unerwartete oder unvollständige rsync-Ausgabe."
+
+#: src/preview.tsx:27
+msgid "Rsync could not complete the preview."
+msgstr "Rsync konnte die Vorschau nicht abschließen."
+
+#: src/preview.tsx:28
+msgid "Rsync is not installed."
+msgstr "Rsync ist nicht installiert."
+
+#: src/preview.tsx:29
+msgid "Cannot run the preview."
+msgstr "Die Vorschau kann nicht ausgeführt werden."
+
+#: src/preview.tsx:30
+msgid "Preview cancelled."
+msgstr "Vorschau abgebrochen."
+
+#: src/preview.tsx:34
+msgid "New"
+msgstr "Neu"
+
+#: src/preview.tsx:35
+msgid "Updated"
+msgstr "Aktualisiert"
+
+#: src/preview.tsx:36
+msgid "New directory"
+msgstr "Neues Verzeichnis"
+
+#: src/preview.tsx:37
+msgid "Metadata"
+msgstr "Metadaten"
+
+#: src/preview.tsx:38
+msgid "Symbolic link"
+msgstr "Symbolischer Link"
+
+#: src/preview.tsx:49
+msgid "This is a preview. No files have been modified."
+msgstr "Dies ist eine Vorschau. Es wurden keine Dateien geändert."
+
+#: src/preview.tsx:58
+msgid "No changes needed."
+msgstr "Keine Änderungen erforderlich."
+
+#: src/preview.tsx:62
+msgid "$0 change"
+msgid_plural "$0 changes"
+msgstr[0] "$0 Änderung"
+msgstr[1] "$0 Änderungen"
+
+#: src/preview.tsx:63
+msgid "New files: $0"
+msgstr "Neue Dateien: $0"
+
+#: src/preview.tsx:64
+msgid "Updated files: $0"
+msgstr "Aktualisierte Dateien: $0"
+
+#: src/preview.tsx:65
+msgid "New directories: $0"
+msgstr "Neue Verzeichnisse: $0"
+
+#: src/preview.tsx:66
+msgid "Metadata changes: $0"
+msgstr "Metadatenänderungen: $0"
+
+#: src/preview.tsx:67
+msgid "Symbolic links: $0"
+msgstr "Symbolische Links: $0"
+
+#: src/preview.tsx:69
+msgid "Showing the first $0 of $1 changes."
+msgstr "Die ersten $0 von $1 Änderungen werden angezeigt."
+
+#: src/preview.tsx:72
+msgid "Change"
+msgstr "Änderung"
+
+#: src/preview.tsx:72
+msgid "Size"
+msgstr "Größe"
+
+#: src/preview.tsx:81
+msgid "Rsync command"
+msgstr "Rsync-Befehl"
+
+#: src/preview.tsx:121
+msgid "Checking for changes…"
+msgstr "Änderungen werden ermittelt…"
+
+#: src/preview.tsx:124
+msgid "Exit code: $0"
+msgstr "Exit-Code: $0"
+
 #: pkg/lib/cockpit/react/FileChooser.tsx:178
 msgid "Home"
 msgstr "Persönlicher Ordner"
