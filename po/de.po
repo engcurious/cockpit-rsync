@@ -101,6 +101,10 @@ msgstr "SSH-Konfiguration"
 msgid "SSH identity file"
 msgstr "SSH-Identitätsdatei"
 
+#: src/add-connection-dialog.tsx:67
+msgid "Password"
+msgstr "Passwort"
+
 #: src/add-connection-dialog.tsx:69
 msgid "Identity file"
 msgstr "Identitätsdatei"

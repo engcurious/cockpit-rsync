@@ -64,6 +64,7 @@ export const AddConnectionDialog = () => {
                                     onChange={(_, value) => setAuthentication(value)}>
                             <FormSelectOption value="config" label={_("SSH configuration")} />
                             <FormSelectOption value="identity" label={_("SSH identity file")} />
+                            <FormSelectOption value="password" label={_("Password")} isDisabled />
                         </FormSelect>
                     </FormGroup>
                     {authentication === "identity" &&
