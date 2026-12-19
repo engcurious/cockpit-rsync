@@ -15,8 +15,16 @@ import { ServerIcon } from '@patternfly/react-icons/dist/esm/icons/server-icon.j
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
 
 import cockpit from 'cockpit';
+import { useDialogs } from 'dialogs.jsx';
+
+import { AddConnectionDialog } from './add-connection-dialog.jsx';
 
 const _ = cockpit.gettext;
+
+const AddConnectionButton = () => {
+    const Dialogs = useDialogs();
+    return <Button variant="primary" onClick={() => Dialogs.show(<AddConnectionDialog />)}>{_("Add connection")}</Button>;
+};
 
 export const Application = () => (
     <Page className='pf-m-no-sidebar'>
@@ -41,6 +49,9 @@ export const Application = () => (
                             <EmptyStateBody>
                                 {_("Add a connection to a remote machine to use it in synchronization tasks.")}
                             </EmptyStateBody>
+                            <EmptyStateFooter>
+                                <AddConnectionButton />
+                            </EmptyStateFooter>
                         </EmptyState>
                     </Tab>
                 </Tabs>
