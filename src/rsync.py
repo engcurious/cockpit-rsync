@@ -7,6 +7,7 @@ import selectors
 import signal
 import subprocess
 import sys
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -79,9 +80,16 @@ def classify(code):
 
 
 def collect(lines):
-    summary = dict(total=0, newFiles=0, updatedFiles=0, newDirectories=0, metadataChanges=0, symbolicLinks=0)
+    summary = dict(total=0, fileBytes=0, newFiles=0, updatedFiles=0,
+                   newDirectories=0, metadataChanges=0, symbolicLinks=0)
     entries = []
+    reported = 0
     for line in lines:
+        if line is None:
+            if summary["total"] != reported:
+                reported = summary["total"]
+                print(json.dumps({"total": reported, "fileBytes": summary["fileBytes"]}), flush=True)
+            continue
         fields = line.split(b"|", 3)
         if (len(fields) != 4 or fields[0] != b"CHANGE" or not fields[2].isdigit()
                 or len(fields[2]) > 19 or not fields[3] or len(line) > MAX_RECORD or b"\0" in line):
@@ -90,6 +98,8 @@ def collect(lines):
         change = classify(code)
         summary["total"] += 1
         summary[change] += 1
+        if change in ("newFiles", "updatedFiles"):
+            summary["fileBytes"] += int(length)
         if len(entries) < LIMIT:
             # rsync escapes bytes, including a literal backslash before #ooo. Decode exactly once.
             raw = ESCAPE.sub(lambda m: bytes([int(m[1], 8)]), name)
@@ -106,6 +116,7 @@ def records(proc, cancelled):
     with selectors.DefaultSelector() as pipes:
         pipes.register(proc.stdout, selectors.EVENT_READ)
         pipes.register(proc.stderr, selectors.EVENT_READ)
+        next_update = time.monotonic() + 1
         while pipes.get_map():
             if cancelled():
                 raise PreviewError("cancelled")
@@ -120,6 +131,10 @@ def records(proc, cancelled):
                     if len(pending) > MAX_RECORD:
                         raise PreviewError("unexpected-output")
                     yield from lines
+            # Tick between batches, including idle periods, not once per file.
+            if time.monotonic() >= next_update:
+                yield None
+                next_update = time.monotonic() + 1
     while proc.poll() is None:
         if cancelled():
             raise PreviewError("cancelled")
@@ -175,4 +190,5 @@ def main():
 
 
 if __name__ == "__main__":
-    print(json.dumps(main()))
+    # Only progress messages end in a newline. Cockpit returns the remaining JSON on exit.
+    sys.stdout.write(json.dumps(main()))

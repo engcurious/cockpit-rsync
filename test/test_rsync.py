@@ -94,6 +94,7 @@ class TestPreview(unittest.TestCase):
         (self.dst / "mode").chmod(0o600)
         self.assertEqual(self.preview()["summary"]["total"], 2)
         result = self.preview(links=True, perms=True)
+        self.assertEqual(result["summary"]["fileBytes"], 11)
         entries = {e["path"]: e["change"] for e in result["entries"]}
         self.assertEqual(entries, {name: "newFiles", "changed": "updatedFiles", "mode": "metadataChanges",
                                    "link": "symbolicLinks"})
@@ -105,7 +106,8 @@ class TestPreview(unittest.TestCase):
             (directory / "same").write_bytes(b"same")
             os.utime(directory / "same", (100, 100))
             os.utime(directory, (100, 100))
-        self.assertEqual(self.preview(times=True)["summary"]["total"], 0)
+        summary = self.preview(times=True)["summary"]
+        self.assertEqual((summary["total"], summary["fileBytes"]), (0, 0))
 
     def test_errors(self):
         for error, reason in [(FileNotFoundError(), "missing-rsync"), (PermissionError(), "execution-error")]:
@@ -153,18 +155,34 @@ class TestOutput(unittest.TestCase):
         self.assertEqual((reason, status), ("rsync-error", 23))
         self.assertEqual(len(detail), 4096)
 
-    def test_large_stream(self):
+    def test_progress(self):
+        lines = [
+            b"CHANGE|>f+++++++++|7|new", b"CHANGE|cd+++++++++|4096|sub/", None, None,
+            b"CHANGE|.f...p.....|20|mode", b"CHANGE|cL+++++++++|10|link",
+            b"CHANGE|>f.s.......|5|updated", None, b"CHANGE|>f+++++++++|2|last",
+        ]
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            result = rsync.collect(lines)
+        self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()], [
+            {"total": 2, "fileBytes": 7}, {"total": 5, "fileBytes": 12},
+        ])
+        self.assertEqual(result["summary"]["fileBytes"], 14)
+
+    @patch("sys.stdout", new_callable=io.StringIO)
+    def test_large_stream(self, output):
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
         result = self.collect("""
 for i in range(50000):
     print(f'CHANGE|>f+++++++++|1|file{i}')
-    print(f'CHANGE|.d..t......|0|dir{i}/')
+    print(f'CHANGE|>f.s.......|2|update{i}')
 """)
         self.assertLess(tracemalloc.get_traced_memory()[1], 2_000_000)
-        self.assertEqual(result["summary"], dict(total=100000, newFiles=50000, metadataChanges=50000,
-                                                 updatedFiles=0, newDirectories=0, symbolicLinks=0))
+        for update in output.getvalue().splitlines():
+            self.assertEqual(set(json.loads(update)), {"total", "fileBytes"})
+        self.assertEqual(result["summary"], dict(total=100000, fileBytes=150000, newFiles=50000, metadataChanges=0,
+                                                 updatedFiles=50000, newDirectories=0, symbolicLinks=0))
         self.assertTrue(result["truncated"])
         self.assertEqual(len(result["entries"]), 100)
-        self.assertEqual(result["entries"][-1]["path"], "dir49/")
+        self.assertEqual(result["entries"][-1]["path"], "update49")
         self.assertLess(len(json.dumps(result)), 8192)

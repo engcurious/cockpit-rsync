@@ -14,8 +14,13 @@ export interface PreviewRequest {
 
 type Change = "newFiles" | "updatedFiles" | "newDirectories" | "metadataChanges" | "symbolicLinks";
 
+export interface PreviewProgress {
+    total: number;
+    fileBytes: number;
+}
+
 export interface PreviewResult {
-    summary: Record<Change | "total", number>;
+    summary: PreviewProgress & Record<Change, number>;
     entries: { path: string; change: Change; size?: number }[];
     truncated: boolean;
     command: string[];
@@ -28,8 +33,22 @@ export interface PreviewError {
     status?: number | null;
 }
 
-export function preview(request: PreviewRequest) {
+export function preview(request: PreviewRequest, onProgress: (progress: PreviewProgress) => void) {
     const proc = python.spawn(rsync_py, [], { err: "message" }).input(JSON.stringify(request));
+    proc.stream(chunk => {
+        // Counts are cumulative. Consume through the latest complete update and leave the rest to Cockpit.
+        const end = chunk.lastIndexOf("\n");
+        if (end >= 0) {
+            try {
+                onProgress(JSON.parse(chunk.slice(chunk.lastIndexOf("\n", end - 1) + 1, end)));
+            } catch (error) {
+                if (!(error instanceof SyntaxError))
+                    throw error;
+                proc.close("protocol-error");
+            }
+        }
+        return end + 1;
+    });
     const result: Promise<PreviewResult | PreviewError> = Promise.resolve(proc).then(out => JSON.parse(out));
     return { result, cancel: () => proc.close("cancelled") };
 }

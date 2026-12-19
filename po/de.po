@@ -460,9 +460,25 @@ msgstr "Größe"
 msgid "Rsync command"
 msgstr "Rsync-Befehl"
 
-#: src/preview.tsx:121
+#: src/preview.tsx:41
 msgid "Checking for changes…"
 msgstr "Änderungen werden ermittelt…"
+
+#: src/preview.tsx:45
+msgid "Changes detected"
+msgstr "Erkannte Änderungen"
+
+#: src/preview.tsx:49
+msgid "Size of new and updated files"
+msgstr "Größe neuer und aktualisierter Dateien"
+
+#: src/preview.tsx:53
+msgid "Elapsed time"
+msgstr "Verstrichene Zeit"
+
+#: src/preview.tsx:99
+msgid "Size of new and updated files: $0"
+msgstr "Größe neuer und aktualisierter Dateien: $0"
 
 #: src/preview.tsx:124
 msgid "Exit code: $0"

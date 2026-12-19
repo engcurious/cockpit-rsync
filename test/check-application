@@ -208,7 +208,7 @@ class TestApplication(testlib.MachineCase):
         b = self.browser
         root = self.machine.execute("mktemp -d").strip()
         self.addCleanup(self.machine.execute, f"rm -r {root}")
-        self.machine.execute(f"chmod 755 {root}; mkdir {root}/src {root}/dst; touch {root}/src/file")
+        self.machine.execute(f"chmod 755 {root}; mkdir {root}/src {root}/dst; printf abc > {root}/src/file")
         self.login_and_go("/rsync", superuser=False)
         b.click("#app button:contains('Create task')")
         trigger = "#app button:contains('Preview changes')"
@@ -223,6 +223,7 @@ class TestApplication(testlib.MachineCase):
         b.click("#task-times")
         b.click(trigger)
         b.wait_in_text(dialog, "This is a preview. No files have been modified.")
+        b.wait_in_text(dialog, "Size of new and updated files: 3 B")
         b.wait_in_text(f"{dialog} table", "file")
         b.click(f"{dialog} button:contains('Rsync command')")
         b.wait_in_text(f"{dialog} code:contains('--dry-run')", f"--recursive -- {root}/src/ {root}/dst")
