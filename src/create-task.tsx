@@ -5,15 +5,19 @@ import { Breadcrumb, BreadcrumbItem } from '@patternfly/react-core/dist/esm/comp
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Form, FormGroup, FormSection } from '@patternfly/react-core/dist/esm/components/Form/index.js';
 import { FormSelect, FormSelectOption } from '@patternfly/react-core/dist/esm/components/FormSelect/index.js';
+import { InputGroup, InputGroupItem } from '@patternfly/react-core/dist/esm/components/InputGroup/index.js';
 import { PageBreadcrumb, PageSection } from '@patternfly/react-core/dist/esm/components/Page/index.js';
 import { TextInput } from '@patternfly/react-core/dist/esm/components/TextInput/index.js';
 import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
 import { Split, SplitItem } from '@patternfly/react-core/dist/esm/layouts/Split/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
+import { FolderOpenIcon } from '@patternfly/react-icons/dist/esm/icons/folder-open-icon.js';
 import { MinusCircleIcon } from '@patternfly/react-icons/dist/esm/icons/minus-circle-icon.js';
 
 import cockpit from 'cockpit';
+import { FileChooser } from 'cockpit/react/FileChooser';
+import { useDialogs, WithDialogs } from 'dialogs';
 
 const _ = cockpit.gettext;
 
@@ -25,6 +29,34 @@ const MachineSelect = ({ id }: { id: string }) => (
         </FormSelect>
     </FormGroup>
 );
+
+const FolderInput = ({ browseLabel, ...inputProps }: {
+    id: string;
+    'aria-label'?: string;
+    browseLabel: string;
+    autoFocus?: boolean;
+}) => {
+    const dialogs = useDialogs();
+    const [path, setPath] = useState("");
+
+    const browse = () => dialogs.show(
+        <FileChooser
+            title={browseLabel} onlyDirectories path={path.startsWith("/") ? path : ""}
+            action={async selected => setPath(selected)}
+        />
+    );
+
+    return (
+        <InputGroup>
+            <InputGroupItem isFill>
+                <TextInput {...inputProps} isRequired value={path} onChange={(_, value) => setPath(value)} />
+            </InputGroupItem>
+            <InputGroupItem>
+                <Button variant="control" icon={<FolderOpenIcon />} aria-label={browseLabel} onClick={browse} />
+            </InputGroupItem>
+        </InputGroup>
+    );
+};
 
 const SourcePaths = () => {
     const [ids, setIds] = useState([0]);
@@ -41,9 +73,10 @@ const SourcePaths = () => {
                 {ids.map((id, index) => (
                     <Split key={id}>
                         <SplitItem isFilled>
-                            <TextInput
-                                id={`task-source-${id}`} isRequired autoFocus={id !== 0}
+                            <FolderInput
+                                id={`task-source-${id}`} autoFocus={id !== 0}
                                 aria-label={cockpit.format(_("Source path $0"), index + 1)}
+                                browseLabel={cockpit.format(_("Browse for source folder $0"), index + 1)}
                             />
                         </SplitItem>
                         {ids.length > 1 &&
@@ -66,7 +99,7 @@ const SourcePaths = () => {
 };
 
 export const CreateTaskPage = () => (
-    <>
+    <WithDialogs>
         <PageBreadcrumb hasBodyWrapper={false}>
             <Breadcrumb aria-label={_("Breadcrumb")}>
                 <BreadcrumbItem to="#/">{_("Tasks")}</BreadcrumbItem>
@@ -90,7 +123,7 @@ export const CreateTaskPage = () => (
                 <FormSection title={_("Destination")} titleElement="h2">
                     <MachineSelect id="task-destination-machine" />
                     <FormGroup label={_("Path")} fieldId="task-destination" isRequired>
-                        <TextInput id="task-destination" isRequired />
+                        <FolderInput id="task-destination" browseLabel={_("Browse for destination folder")} />
                     </FormGroup>
                 </FormSection>
                 <Flex>
@@ -100,5 +133,5 @@ export const CreateTaskPage = () => (
                 </Flex>
             </Form>
         </PageSection>
-    </>
+    </WithDialogs>
 );

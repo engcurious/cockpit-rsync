@@ -7,6 +7,7 @@
 import json
 import uuid
 
+import dialoglib
 import testlib
 
 
@@ -163,6 +164,9 @@ class TestApplication(testlib.MachineCase):
         b.wait_visible("#app form button:disabled:contains('Änderungen anzeigen')")
         b.click("#app form button:contains('Quelle hinzufügen')")
         b.wait_visible("button[aria-label='Quelle 2 entfernen']")
+        b.wait_visible("button[aria-label='Quellordner 1 auswählen']")
+        b.wait_visible("button[aria-label='Quellordner 2 auswählen']")
+        b.wait_visible("button[aria-label='Zielordner auswählen']")
         b.click("#app form button:contains('Abbrechen')")
         b.wait_text(selected, "Aufgaben")
         b.click(other)
@@ -259,6 +263,51 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(selected, "Tasks")
         b.click(trigger)
         check_empty()
+
+    def testTaskFolders(self):
+        b = self.browser
+        self.login_and_go("/rsync#/tasks/add", superuser=False)
+        chooser = dialoglib.FileChooserHelpers(b, ".file-chooser")
+        first = "button[aria-label='Browse for source folder 1']"
+        second = "button[aria-label='Browse for source folder 2']"
+        destination = "button[aria-label='Browse for destination folder']"
+        manual = "  Grüße mit Leerzeichen/ "
+        b.set_input_text("#task-name", "Backup")
+        b.set_input_text("#task-source-0", manual)
+        b.set_input_text("#task-destination", "/usr/")
+        b.focus("#task-source-0")
+        b.key("Tab")
+        b.wait_visible(f"{first}:focus")
+        b.key("Enter")
+        b.wait_visible(".file-chooser")
+        b.key("Escape")
+        b.wait_not_present(".file-chooser")
+        b.wait_visible(f"{first}:focus")
+        b.wait_val("#task-source-0", manual)
+
+        b.click("#app form button:contains('Add source')")
+        b.set_input_text("#task-source-1", "/usr")
+        b.click(second)
+        b.wait_visible(chooser.file("share"))
+        b.wait_not_present(".file-chooser-listing-body tr[data-type]:not([data-type='dir'])")
+        b.click(chooser.file("share"))
+        b.click(chooser.apply_button())
+        b.wait_visible(f"{second}:focus")
+        b.wait_val("#task-source-1", "/usr/share")
+        b.wait_val("#task-destination", "/usr/")
+
+        b.click(destination)
+        b.click(chooser.file("bin"))
+        b.click(chooser.apply_button())
+        b.wait_visible(f"{destination}:focus")
+        b.wait_val("#task-destination", "/usr/bin")
+        b.wait_val("#task-source-0", manual)
+        b.wait_val("#task-source-1", "/usr/share")
+        b.wait_val("#task-name", "Backup")
+        b.click("button[aria-label='Remove source 1']")
+        b.wait_val("#task-source-1", "/usr/share")
+        b.wait_visible(first)
+        b.wait_not_present(second)
 
     def testConnections(self):
         b = self.browser

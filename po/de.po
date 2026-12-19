@@ -226,57 +226,178 @@ msgstr "Speichern"
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: src/create-task.tsx:21
+#: src/create-task.tsx:25
 msgid "Machine"
 msgstr "Rechner"
 
-#: src/create-task.tsx:23
+#: src/create-task.tsx:27
 msgid "Local machine"
 msgstr "Lokaler Rechner"
 
-#: src/create-task.tsx:24
+#: src/create-task.tsx:28
 msgid "Remote machine"
 msgstr "Entfernter Rechner"
 
-#: src/create-task.tsx:39
+#: src/create-task.tsx:71
 msgid "Paths"
 msgstr "Pfade"
 
-#: src/create-task.tsx:46
+#: src/create-task.tsx:78
 msgid "Source path $0"
 msgstr "Quellpfad $0"
 
-#: src/create-task.tsx:53
+#: src/create-task.tsx:79
+msgid "Browse for source folder $0"
+msgstr "Quellordner $0 auswählen"
+
+#: src/create-task.tsx:86
 msgid "Remove source $0"
 msgstr "Quelle $0 entfernen"
 
-#: src/create-task.tsx:60
+#: src/create-task.tsx:93
 msgid "Add source"
 msgstr "Quelle hinzufügen"
 
-#: src/create-task.tsx:81
+#: src/create-task.tsx:114
 msgid "Task details"
 msgstr "Aufgabendetails"
 
-#: src/create-task.tsx:86
+#: src/create-task.tsx:119
 msgid "Source"
 msgstr "Quelle"
 
-#: src/create-task.tsx:90
+#: src/create-task.tsx:123
 msgid "Destination"
 msgstr "Ziel"
 
-#: src/create-task.tsx:92
+#: src/create-task.tsx:125
 msgid "Path"
 msgstr "Pfad"
 
-#: src/create-task.tsx:97
+#: src/create-task.tsx:126
+msgid "Browse for destination folder"
+msgstr "Zielordner auswählen"
+
+#: src/create-task.tsx:130
 msgid "Create"
 msgstr "Erstellen"
 
-#: src/create-task.tsx:98
+#: src/create-task.tsx:131
 msgid "Preview changes"
 msgstr "Änderungen anzeigen"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:178
+msgid "Home"
+msgstr "Persönlicher Ordner"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:179
+msgid "Downloads"
+msgstr "Downloads"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:238
+msgid "Permission denied"
+msgstr "Zugriff verweigert"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:243
+msgid "Not a directory"
+msgstr "Kein Verzeichnis"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:390
+msgid "All files"
+msgstr "Alle Dateien"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:393
+msgid "Recent"
+msgstr "Zuletzt verwendet"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:394
+msgid "No recent directories"
+msgstr "Keine zuletzt verwendeten Verzeichnisse"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:394
+msgid "No recent files"
+msgstr "Keine zuletzt verwendeten Dateien"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:532 pkg/lib/cockpit/react/FileChooser.tsx:662
+#: pkg/lib/cockpit/react/FileChooser.tsx:728
+msgid "Filesystem"
+msgstr "Dateisystem"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:540 pkg/lib/cockpit/react/FileChooser.tsx:969
+msgid "File path"
+msgstr "Dateipfad"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:549
+msgid "File filters"
+msgstr "Dateifilter"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:570
+msgid "Filter by name"
+msgstr "Nach Namen filtern"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:571
+msgid "Type to filter"
+msgstr "Zum Filtern eingeben"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:626
+msgid "File chooser actions"
+msgstr "Aktionen der Dateiauswahl"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:641
+msgid "Open in file browser"
+msgstr "Im Dateimanager öffnen"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:657
+msgid "Hide hidden files"
+msgstr "Verborgene Dateien ausblenden"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:657 pkg/lib/cockpit/react/FileChooser.tsx:761
+msgid "Show hidden files"
+msgstr "Verborgene Dateien anzeigen"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:724
+msgid "Places"
+msgstr "Orte"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:761
+msgid "Clear filters"
+msgstr "Filter zurücksetzen"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:786
+msgid "Directory is empty"
+msgstr "Verzeichnis ist leer"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:788
+msgid "Directory has no sub-directories"
+msgstr "Verzeichnis enthält keine Unterverzeichnisse"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:794
+msgid "This directory contains only hidden files"
+msgstr "Dieses Verzeichnis enthält nur verborgene Dateien"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:800 pkg/lib/cockpit/react/FileChooser.tsx:804
+msgid "No matching results"
+msgstr "Keine passenden Ergebnisse"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:828
+msgid "Folder"
+msgstr "Ordner"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:828
+msgid "File"
+msgstr "Datei"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:862
+msgid "Files"
+msgstr "Dateien"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:906
+msgid "Select"
+msgstr "Auswählen"
+
+#: pkg/lib/cockpit/react/FileChooser.tsx:928
+msgid "Choose file"
+msgstr "Datei auswählen"
 
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:6
 msgid "File synchronization with rsync"
