@@ -16,10 +16,23 @@ class TestApplication(testlib.MachineCase):
         b = self.browser
 
         self.login_and_go("/rsync")
+        selected = '#app [role="tab"][aria-selected="true"]'
+        other = '#app [role="tab"][aria-selected="false"]'
+        panel = '#app [role="tabpanel"]:not([hidden])'
         b.wait_text("#app h1", "rsync")
-        b.wait_text("#app h2", "No rsync jobs created in Cockpit")
-        b.wait_in_text("#app main", "Create a job to synchronize files from one or more sources to a destination.")
-        b.wait_text("#app main button:disabled", "Create job")
+        b.wait_text(selected, "Tasks")
+        b.wait_text(other, "Connections")
+        b.wait_text(f"{panel} h2", "No rsync tasks created in Cockpit")
+        b.wait_in_text(panel, "Create a task to synchronize files from one or more sources to a destination.")
+        b.wait_text(f"{panel} button:disabled", "Create task")
+        b.click(other)
+        b.wait_text(selected, "Connections")
+        b.wait_text(f"{panel} h2", "No connections")
+        b.wait_in_text(panel, "Add a connection to a remote machine to use it in synchronization tasks.")
+        b.wait_not_present(f"{panel} button")
+        b.click(other)
+        b.wait_text(selected, "Tasks")
+        b.wait_text(f"{panel} button:disabled", "Create task")
 
         # change language to German
         b.switch_to_top()
@@ -36,10 +49,17 @@ class TestApplication(testlib.MachineCase):
         b.go("/rsync")
         b.enter_page("/rsync")
         b.wait_text("#app h1", "rsync")
-        b.wait_text("#app h2", "Keine in Cockpit erstellten rsync-Aufträge")
-        b.wait_in_text("#app main", "Erstellen Sie einen Auftrag, um Dateien aus einer oder mehreren Quellen "
+        b.wait_text(selected, "Aufgaben")
+        b.wait_text(other, "Verbindungen")
+        b.wait_text(f"{panel} h2", "Keine in Cockpit erstellten rsync-Aufgaben")
+        b.wait_in_text(panel, "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen "
                        "mit einem Ziel zu synchronisieren.")
-        b.wait_text("#app main button:disabled", "Auftrag erstellen")
+        b.wait_text(f"{panel} button:disabled", "Aufgabe erstellen")
+        b.click(other)
+        b.wait_text(selected, "Verbindungen")
+        b.wait_text(f"{panel} h2", "Keine Verbindungen")
+        b.wait_in_text(panel, "Fügen Sie eine Verbindung zu einem entfernten Rechner hinzu, "
+                       "um sie für Synchronisierungsaufgaben zu verwenden.")
 
 
 if __name__ == '__main__':
