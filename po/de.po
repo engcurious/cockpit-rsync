@@ -12,197 +12,217 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20 src/app.tsx:59 src/app.tsx:66 src/manifest.json:0
+#: src/index.html:20 src/app.tsx:62 src/app.tsx:69 src/manifest.json:0
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:5
 msgid "rsync"
 msgstr "rsync"
 
-#: src/app.tsx:68
+#: src/app.tsx:71
 msgid "Tasks"
 msgstr "Aufgaben"
 
-#: src/app.tsx:69
+#: src/app.tsx:72
 msgid "No rsync tasks created in Cockpit"
 msgstr "Keine in Cockpit erstellten rsync-Aufgaben"
 
-#: src/app.tsx:71
+#: src/app.tsx:74
 msgid "Create a task to synchronize files from one or more sources to a destination."
 msgstr "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen mit einem Ziel zu synchronisieren."
 
-#: src/app.tsx:74
+#: src/app.tsx:77
 msgid "Create task"
 msgstr "Aufgabe erstellen"
 
-#: src/app.tsx:78 src/app.tsx:135 src/app.tsx:139 src/add-connection.tsx:78
+#: src/app.tsx:81 src/app.tsx:118 src/app.tsx:162 src/app.tsx:166
+#: src/add-connection.tsx:89
 msgid "Connections"
 msgstr "Verbindungen"
 
-#: src/app.tsx:100
+#: src/app.tsx:112 src/app.tsx:127
 msgid "Loading connections"
 msgstr "Verbindungen werden geladen"
 
-#: src/app.tsx:104 src/add-connection.tsx:79 src/add-connection.tsx:83
-#: src/add-connection.tsx:174
+#: src/app.tsx:117
+msgid "This connection does not exist or could not be loaded."
+msgstr "Diese Verbindung existiert nicht oder konnte nicht geladen werden."
+
+#: src/app.tsx:131 src/add-connection.tsx:25 src/add-connection.tsx:185
 msgid "Add connection"
 msgstr "Verbindung hinzufügen"
 
-#: src/app.tsx:112
+#: src/app.tsx:139
 msgid "No connections"
 msgstr "Keine Verbindungen"
 
-#: src/app.tsx:114
+#: src/app.tsx:141
 msgid "Add a connection to a remote machine to use it in synchronization tasks."
 msgstr "Fügen Sie eine Verbindung zu einem entfernten Rechner hinzu, um sie für Synchronisierungsaufgaben zu verwenden."
 
-#: src/app.tsx:124
+#: src/app.tsx:151
 msgid "The connection was saved but could not be verified. Check the list before adding it again."
 msgstr "Die Verbindung wurde gespeichert, konnte aber nicht überprüft werden. Prüfen Sie die Liste, bevor Sie sie erneut hinzufügen."
 
-#: src/app.tsx:126
+#: src/app.tsx:153
 msgid "The connection was saved, but its temporary file could not be removed."
 msgstr "Die Verbindung wurde gespeichert, aber die temporäre Datei konnte nicht entfernt werden."
 
-#: src/app.tsx:128
+#: src/app.tsx:155
 msgid "The connection was saved, but it may not survive a system crash."
 msgstr "Die Verbindung wurde gespeichert, könnte aber bei einem Systemabsturz verloren gehen."
 
-#: src/app.tsx:129
+#: src/app.tsx:156
 msgid "Could not load connections. Check access to your configuration directory."
 msgstr "Die Verbindungen konnten nicht geladen werden. Überprüfen Sie den Zugriff auf Ihr Konfigurationsverzeichnis."
 
-#: src/app.tsx:131
+#: src/app.tsx:158
 msgid "Some connection profiles are invalid or unreadable."
 msgstr "Einige Verbindungsprofile sind ungültig oder nicht lesbar."
 
-#: src/app.tsx:142 src/add-connection.tsx:88
+#: src/app.tsx:169 src/add-connection.tsx:99
 msgid "Name"
 msgstr "Name"
 
-#: src/app.tsx:142 src/add-connection.tsx:98
+#: src/app.tsx:169 src/add-connection.tsx:109
 msgid "Type"
 msgstr "Typ"
 
-#: src/app.tsx:142 src/add-connection.tsx:104
+#: src/app.tsx:169 src/add-connection.tsx:115
 msgid "Host"
 msgstr "Host"
 
-#: src/app.tsx:142 src/add-connection.tsx:116
+#: src/app.tsx:169 src/add-connection.tsx:127
 msgid "Port"
 msgstr "Port"
 
-#: src/app.tsx:142 src/add-connection.tsx:126
+#: src/app.tsx:169 src/add-connection.tsx:137
 msgid "User"
 msgstr "Benutzer"
 
-#: src/app.tsx:143
+#: src/app.tsx:170
 msgid "Actions"
 msgstr "Aktionen"
 
-#: src/app.tsx:148 src/add-connection.tsx:100
+#: src/app.tsx:175 src/add-connection.tsx:111
 msgid "SSH"
 msgstr "SSH"
 
-#: src/app.tsx:148 src/add-connection.tsx:118
+#: src/app.tsx:175 src/add-connection.tsx:129
 msgid "Default"
 msgstr "Standard"
 
-#: src/app.tsx:149 src/add-connection.tsx:145
+#: src/app.tsx:176 src/add-connection.tsx:156
 msgid "SSH configuration"
 msgstr "SSH-Konfiguration"
 
-#: src/app.tsx:157
+#: src/app.tsx:184
 msgid "Actions for $0"
 msgstr "Aktionen für $0"
 
-#: src/app.tsx:162
+#: src/app.tsx:189
 msgid "Edit"
 msgstr "Bearbeiten"
 
-#: src/app.tsx:163
+#: src/app.tsx:190
 msgid "Delete"
 msgstr "Löschen"
 
-#: src/add-connection.tsx:34
+#: src/add-connection.tsx:25
+msgid "Edit connection"
+msgstr "Verbindung bearbeiten"
+
+#: src/add-connection.tsx:38
 msgid "Enter a name."
 msgstr "Geben Sie einen Namen ein."
 
-#: src/add-connection.tsx:35
+#: src/add-connection.tsx:39
 msgid "Enter a host."
 msgstr "Geben Sie einen Host ein."
 
-#: src/add-connection.tsx:37
+#: src/add-connection.tsx:41
 msgid "Enter an absolute path to the identity file."
 msgstr "Geben Sie einen absoluten Pfad zur Identitätsdatei ein."
 
-#: src/add-connection.tsx:66
+#: src/add-connection.tsx:73
+msgid "This connection has changed since you opened it. Reload the page to review the latest version."
+msgstr "Diese Verbindung wurde seit dem Öffnen geändert. Laden Sie die Seite neu, um die aktuelle Version zu überprüfen."
+
+#: src/add-connection.tsx:75
+msgid "This connection no longer exists."
+msgstr "Diese Verbindung existiert nicht mehr."
+
+#: src/add-connection.tsx:77
 msgid "Check the host, user and authentication settings. Enter the user and port separately from the host."
 msgstr "Überprüfen Sie Host, Benutzer und Authentifizierungseinstellungen. Geben Sie Benutzer und Port getrennt vom Host ein."
 
-#: src/add-connection.tsx:68
+#: src/add-connection.tsx:79
 msgid "Could not save the connection. Check access to your configuration directory."
 msgstr "Die Verbindung konnte nicht gespeichert werden. Überprüfen Sie den Zugriff auf Ihr Konfigurationsverzeichnis."
 
-#: src/add-connection.tsx:70
+#: src/add-connection.tsx:81
 msgid "Could not confirm that the connection was saved. Check the connections list before trying again."
 msgstr "Das Speichern der Verbindung konnte nicht bestätigt werden. Überprüfen Sie die Verbindungsliste, bevor Sie es erneut versuchen."
 
-#: src/add-connection.tsx:77
+#: src/add-connection.tsx:88
 msgid "Breadcrumb"
 msgstr "Brotkrumennavigation"
 
-#: src/add-connection.tsx:87
+#: src/add-connection.tsx:98
 msgid "Connection details"
 msgstr "Verbindungsdetails"
 
-#: src/add-connection.tsx:101
+#: src/add-connection.tsx:112
 msgid "Rsync daemon"
 msgstr "Rsync-Daemon"
 
-#: src/add-connection.tsx:113
+#: src/add-connection.tsx:124
 msgid "Enter a hostname, IP address or SSH alias."
 msgstr "Geben Sie einen Hostnamen, eine IP-Adresse oder einen SSH-Alias ein."
 
-#: src/add-connection.tsx:124
+#: src/add-connection.tsx:135
 msgid "Enter a whole number from 1 to 65535."
 msgstr "Geben Sie eine ganze Zahl von 1 bis 65535 ein."
 
-#: src/add-connection.tsx:128
+#: src/add-connection.tsx:139
 msgid "Use SSH configuration"
 msgstr "SSH-Konfiguration verwenden"
 
-#: src/add-connection.tsx:133
+#: src/add-connection.tsx:144
 msgid "Authentication"
 msgstr "Authentifizierung"
 
-#: src/add-connection.tsx:134
+#: src/add-connection.tsx:145
 msgid "Method"
 msgstr "Methode"
 
-#: src/add-connection.tsx:146
+#: src/add-connection.tsx:157
 msgid "SSH identity file"
 msgstr "SSH-Identitätsdatei"
 
-#: src/add-connection.tsx:147
+#: src/add-connection.tsx:158
 msgid "Password"
 msgstr "Passwort"
 
-#: src/add-connection.tsx:151
+#: src/add-connection.tsx:162
 msgid "Identity file"
 msgstr "Identitätsdatei"
 
-#: src/add-connection.tsx:162
+#: src/add-connection.tsx:173
 msgid "Connection test"
 msgstr "Verbindungstest"
 
-#: src/add-connection.tsx:164
+#: src/add-connection.tsx:175
 msgid "Test connection"
 msgstr "Verbindung testen"
 
-#: src/add-connection.tsx:172
+#: src/add-connection.tsx:183
 msgid "Saving connection"
 msgstr "Verbindung wird gespeichert"
 
-#: src/add-connection.tsx:178
+#: src/add-connection.tsx:185
+msgid "Save"
+msgstr "Speichern"
+
+#: src/add-connection.tsx:189
 msgid "Cancel"
 msgstr "Abbrechen"
 

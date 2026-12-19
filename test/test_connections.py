@@ -225,6 +225,93 @@ class TestConnections(unittest.TestCase):
         self.assertEqual(len({p["id"] for p in saved}), len(saved))
         self.assertCountEqual(connections.list_connections()["connections"], saved)
 
+    def test_update_round_trip(self):
+        original = connections.create_connection(CONFIG)
+        other = connections.create_connection(dict(CONFIG, name="Other"))
+        path = self.directory / (original["id"] + ".json")
+        unrelated = self.directory / (other["id"] + ".json")
+        before = path.stat()
+        untouched = unrelated.read_bytes()
+        identity = dict(CONFIG, name="Archive", host="::1", port=2222, user="archive",
+                        authentication="identity", identityFile="/nonexistent/identity")
+        with patch.object(uuid, "uuid4", side_effect=AssertionError):
+            self.assertEqual(connections.update_connection(original, CONFIG), original)
+            self.assertEqual(path.stat().st_ino, before.st_ino)
+            updated = connections.update_connection(original, identity)
+            self.assertEqual(updated, dict(identity, version=1, id=original["id"]))
+            self.assertEqual(json.loads(path.read_bytes()), dict(identity, version=1))
+            self.assertEqual(connections.update_connection(updated, CONFIG), original)
+        self.assertEqual(json.loads(path.read_bytes()), dict(CONFIG, version=1))
+        self.assertEqual(path.stat().st_uid, before.st_uid)
+        self.assertEqual(path.stat().st_gid, before.st_gid)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(unrelated.read_bytes(), untouched)
+        self.assertCountEqual(self.directory.iterdir(), [path, unrelated])
+
+    def test_invalid_update_targets(self):
+        original = dict(CONFIG, version=1, id=str(uuid.uuid4()))
+        for identifier in ("../other", "", None, "not-a-uuid"):
+            with self.subTest(identifier=identifier), self.assertRaises(ValueError):
+                connections.update_connection(dict(original, id=identifier), CONFIG)
+        with self.assertRaises(FileNotFoundError):
+            connections.update_connection(original, CONFIG)
+        self.assertFalse(self.config.exists())
+        self.directory.mkdir(parents=True, mode=0o700)
+        path = self.directory / (original["id"] + ".json")
+        for content in (b"{", json.dumps(dict(CONFIG, version=2)).encode()):
+            path.write_bytes(content)
+            path.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "connection-conflict"):
+                connections.update_connection(original, dict(CONFIG, host="other"))
+            self.assertEqual(path.read_bytes(), content)
+        path.unlink()
+        path.symlink_to(self.home / "missing")
+        with self.assertRaises(OSError):
+            connections.update_connection(original, CONFIG)
+        self.assertTrue(path.is_symlink())
+
+    def test_concurrent_updates(self):
+        original = connections.create_connection(CONFIG)
+
+        def edit(name):
+            return connections.update_connection(original, dict(CONFIG, name=name))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(edit, name) for name in ("First", "Second")]
+        winners = [f.result() for f in futures if not f.exception()]
+        self.assertEqual(len(winners), 1)
+        self.assertEqual([str(f.exception()) for f in futures if f.exception()], ["connection-conflict"])
+        self.assertEqual(connections.list_connections()["connections"], winners)
+
+    def test_update_failure(self):
+        original = connections.create_connection(CONFIG)
+        path = self.directory / (original["id"] + ".json")
+        before = path.read_bytes()
+        change = dict(CONFIG, host="changed")
+        with patch.object(connections, "exchange_profile", side_effect=OSError), self.assertRaises(OSError):
+            connections.update_connection(original, change)
+        with patch.object(os, "fsync", side_effect=OSError), self.assertRaises(OSError):
+            connections.update_connection(original, change)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(self.directory.iterdir()), [path])
+
+        exchange = connections.exchange_profile
+
+        def disappear(*args):
+            path.unlink()
+            exchange(*args)
+
+        with patch.object(connections, "exchange_profile", disappear), self.assertRaises(FileNotFoundError):
+            connections.update_connection(original, change)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_update_warning(self):
+        original = connections.create_connection(CONFIG)
+        with patch.object(os, "fsync", side_effect=[None, OSError()]):
+            result = connections.update_connection(original, dict(CONFIG, host="changed"))
+        self.assertEqual(result, {"id": original["id"], "warnings": ["durability-uncertain"]})
+        self.assertEqual(connections.list_connections()["connections"], [dict(original, host="changed")])
+
     def test_helper_protocol(self):
         command = [sys.executable, "-c", Path(connections.__file__).read_text()]
         failed = subprocess.run([*command, "create"], input=json.dumps(dict(CONFIG, password="not-disclosed")),
@@ -235,3 +322,9 @@ class TestConnections(unittest.TestCase):
         saved = subprocess.check_output([*command, "create"], input=json.dumps(CONFIG), text=True)
         result = subprocess.check_output([*command, "list"], text=True)
         self.assertEqual(json.loads(result), {"connections": [json.loads(saved)], "errors": []})
+        request = json.dumps({"original": json.loads(saved), "data": dict(CONFIG, host="changed")})
+        updated = subprocess.check_output([*command, "update"], input=request, text=True)
+        self.assertEqual(json.loads(updated), dict(json.loads(saved), host="changed"))
+        stale = subprocess.run([*command, "update"], input=request, text=True, capture_output=True, check=False)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertEqual(stale.stderr.strip(), "connection-conflict")

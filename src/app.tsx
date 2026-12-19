@@ -24,36 +24,39 @@ import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
 import { usePageLocation } from 'hooks';
 
-import { AddConnectionPage } from './add-connection.jsx';
-import { listConnections, type Connection, type ConnectionList, type CreateConnectionResult } from './connections.js';
+import { ConnectionFormPage } from './add-connection.jsx';
+import { listConnections, type Connection, type ConnectionList, type SaveConnectionResult } from './connections.js';
 
 const _ = cockpit.gettext;
 
 export const Application = () => {
     const { path } = usePageLocation();
     const route = path.join("/");
-    const [created, setCreated] = useState<CreateConnectionResult | null>(null);
+    const editing = path[0] === "connections" && path[path.length - 1] === "edit";
+    const [result, setResult] = useState<SaveConnectionResult | null>(null);
 
     useEffect(() => {
         if (route !== "connections")
-            setCreated(null);
+            setResult(null);
     }, [route]);
 
-    const handleCreated = (result: CreateConnectionResult) => {
-        setCreated(result);
+    const handleSaved = (saved: SaveConnectionResult) => {
+        setResult(saved);
         cockpit.location.go("/connections");
     };
 
     return (
         <Page className='pf-m-no-sidebar'>
             {route === "connections/add"
-                ? <AddConnectionPage onCreated={handleCreated} />
-                : <Overview activeTab={route === "connections" ? "connections" : "tasks"} created={created} />}
+                ? <ConnectionFormPage onSaved={handleSaved} />
+                : editing
+                    ? <EditConnection key={route} id={path.length === 3 ? path[1] : ""} onSaved={handleSaved} />
+                    : <Overview activeTab={route === "connections" ? "connections" : "tasks"} result={result} />}
         </Page>
     );
 };
 
-const Overview = ({ activeTab, created }: { activeTab: string, created: CreateConnectionResult | null }) => (
+const Overview = ({ activeTab, result }: { activeTab: string, result: SaveConnectionResult | null }) => (
     <>
         <PageSection hasBodyWrapper={false}>
             <Title headingLevel="h1">{_("rsync")}</Title>
@@ -76,7 +79,7 @@ const Overview = ({ activeTab, created }: { activeTab: string, created: CreateCo
                         </EmptyState>
                     </Tab>
                     <Tab eventKey="connections" title={<TabTitleText>{_("Connections")}</TabTitleText>} className="pf-m-fill">
-                        {activeTab === "connections" && <Connections created={created} />}
+                        {activeTab === "connections" && <Connections result={result} />}
                     </Tab>
                 </Tabs>
             </Stack>
@@ -84,7 +87,7 @@ const Overview = ({ activeTab, created }: { activeTab: string, created: CreateCo
     </>
 );
 
-const Connections = ({ created }: { created: CreateConnectionResult | null }) => {
+function useConnections() {
     const [list, setList] = useState<ConnectionList | null>();
 
     useEffect(() => {
@@ -96,6 +99,30 @@ const Connections = ({ created }: { created: CreateConnectionResult | null }) =>
         return () => { active = false };
     }, []);
 
+    return list;
+}
+
+const EditConnection = ({ id, onSaved }: { id: string, onSaved: (result: SaveConnectionResult) => void }) => {
+    const list = useConnections();
+    const connection = list?.connections.find(item => item.id === id);
+    if (connection)
+        return <ConnectionFormPage connection={connection} onSaved={onSaved} />;
+
+    if (list === undefined)
+        return <PageSection><Spinner aria-label={_("Loading connections")} /></PageSection>;
+
+    return (
+        <PageSection>
+            <Stack hasGutter>
+                <Alert isInline variant="danger" title={_("This connection does not exist or could not be loaded.")} />
+                <Button variant="link" onClick={() => cockpit.location.go("/connections")}>{_("Connections")}</Button>
+            </Stack>
+        </PageSection>
+    );
+};
+
+const Connections = ({ result }: { result: SaveConnectionResult | null }) => {
+    const list = useConnections();
     if (list === undefined)
         return <EmptyState isFullHeight icon={Spinner} headingLevel="h2" titleText={_("Loading connections")} />;
 
@@ -104,10 +131,10 @@ const Connections = ({ created }: { created: CreateConnectionResult | null }) =>
             {_("Add connection")}
         </Button>
     );
-    const saved = created && list?.connections.some(connection => connection.id === created.id);
-    const warnings = created && "warnings" in created ? created.warnings : [];
+    const saved = result && list?.connections.some(connection => connection.id === result.id);
+    const warnings = result && "warnings" in result ? result.warnings : [];
 
-    if (list && !list.connections.length && !list.errors.length && !created) {
+    if (list && !list.connections.length && !list.errors.length && !result) {
         return (
             <EmptyState isFullHeight icon={ServerIcon} headingLevel="h2" titleText={_("No connections")}>
                 <EmptyStateBody>
@@ -120,7 +147,7 @@ const Connections = ({ created }: { created: CreateConnectionResult | null }) =>
 
     return (
         <Stack hasGutter>
-            {created && !saved &&
+            {result && !saved &&
             <Alert isInline variant="warning" title={_("The connection was saved but could not be verified. Check the list before adding it again.")} />}
             {warnings.includes("cleanup-failed") &&
             <Alert isInline variant="warning" title={_("The connection was saved, but its temporary file could not be removed.")} />}
@@ -159,7 +186,7 @@ const Connections = ({ created }: { created: CreateConnectionResult | null }) =>
                                             />
                                         )}
                                         items={[
-                                            { title: _("Edit"), isDisabled: true },
+                                            { title: _("Edit"), onClick: () => cockpit.location.go(["connections", connection.id, "edit"]) },
                                             { title: _("Delete"), isDisabled: true }
                                         ]}
                                     />

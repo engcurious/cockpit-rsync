@@ -5,6 +5,7 @@
 # "class Browser" and "class MachineCase" for the available API.
 
 import json
+import uuid
 
 import testlib
 
@@ -244,8 +245,8 @@ class TestApplication(testlib.MachineCase):
             b.click(toggle)
             b.wait_attr(toggle, "aria-expanded", "true")
             b.wait_count(items, 2)
-            for index, action in enumerate(("Edit", "Delete"), 1):
-                b.wait_text(f'[role="menu"] li:nth-child({index}) [role="menuitem"]:disabled', action)
+            b.wait_text('[role="menu"] li:first-child [role="menuitem"]:enabled', "Edit")
+            b.wait_text('[role="menu"] li:last-child [role="menuitem"]:disabled', "Delete")
             b.key("Escape")
             b.wait_attr(toggle, "aria-expanded", "false")
             b.wait_not_present(items)
@@ -258,6 +259,68 @@ class TestApplication(testlib.MachineCase):
         self.assertIn({"version": 1, "name": "Backup", "host": "backup.example.org", "type": "ssh",
                        "port": 2222, "user": "archive", "authentication": "identity",
                        "identityFile": "/nonexistent/test-identity"}, profiles)
+
+        def edit(name):
+            b.click(f'{rows} button[aria-label="Actions for {name}"]')
+            b.click(f"{items}:enabled")
+            b.wait_text("#app h1", "Edit connection")
+            b.wait_not_present('#app [role="tablist"]')
+            b.wait_val("#connection-name", name)
+            b.wait_text("#app form button[type=submit]:disabled", "Save")
+
+        edit("Backup")
+        b.wait_val("#connection-host", "backup.example.org")
+        b.wait_val("#connection-port", "2222")
+        b.wait_val("#connection-user", "archive")
+        b.wait_val("#connection-authentication", "identity")
+        b.wait_val("#connection-identity", "/nonexistent/test-identity")
+        b.set_input_text("#connection-name", "Discard")
+        b.wait_visible(submit)
+        b.click("#app form button:contains('Cancel')")
+        edit("Backup")
+        edit_url = b.eval_js("location.hash")
+        identifier = uuid.UUID(edit_url.split("/")[-2])
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_val("#connection-name", "Backup")
+        b.set_input_text("#connection-name", "Archive")
+        b.set_input_text("#connection-host", "archive.example.org")
+        b.set_input_text("#connection-port", "")
+        b.set_input_text("#connection-user", "")
+        b.select_from_dropdown("#connection-authentication", "config")
+        b.wait_not_present("#connection-identity")
+        b.click(submit)
+        b.wait_in_text("#app table", "archive.example.org")
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_count(rows, 2)
+        b.wait_in_text("#app table", "Home NAS")
+        edit("Archive")
+        self.assertEqual(b.eval_js("location.hash"), edit_url)
+        b.wait_val("#connection-port", "")
+        b.wait_val("#connection-user", "")
+        b.wait_val("#connection-authentication", "config")
+        b.set_input_text("#connection-port", "2022")
+        b.set_input_text("#connection-user", "backup")
+        b.select_from_dropdown("#connection-authentication", "identity")
+        b.wait_visible("#app form button[type=submit]:disabled")
+        b.set_input_text("#connection-identity", "/nonexistent/other")
+        b.click(submit)
+        b.wait_in_text("#app table", "2022")
+        edit("Archive")
+        b.wait_val("#connection-identity", "/nonexistent/other")
+        b.set_input_text("#connection-name", "Unsaved")
+        m.execute(f"""sed -i 's/"Archive"/"External"/' {directory}/{identifier}.json""")
+        b.click(submit)
+        b.wait_in_text("#app form", "This connection has changed")
+        b.wait_val("#connection-name", "Unsaved")
+        b.click("#app nav a")
+        b.wait_in_text("#app table", "External")
+        b.go("#/connections/not-a-uuid/edit")
+        b.wait_in_text("#app", "This connection does not exist or could not be loaded.")
+        b.wait_not_present("#app form")
+        b.click("#app button:contains('Connections')")
+        b.wait_count(rows, 2)
 
         m.execute(f"touch {directory}/invalid.json")
         b.reload()

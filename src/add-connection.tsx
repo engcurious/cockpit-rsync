@@ -14,18 +14,22 @@ import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
 
-import { createConnection, type CreateConnectionResult, type NewConnection } from './connections.js';
+import { createConnection, updateConnection, type Connection, type NewConnection, type SaveConnectionResult } from './connections.js';
 
 const _ = cockpit.gettext;
 
-export const AddConnectionPage = ({ onCreated }: { onCreated: (result: CreateConnectionResult) => void }) => {
-    const [name, setName] = useState("");
-    const [host, setHost] = useState("");
-    const [port, setPort] = useState("");
+export const ConnectionFormPage = ({ connection, onSaved }: {
+    connection?: Connection;
+    onSaved: (result: SaveConnectionResult) => void;
+}) => {
+    const title = connection ? _("Edit connection") : _("Add connection");
+    const [name, setName] = useState(connection?.name ?? "");
+    const [host, setHost] = useState(connection?.host ?? "");
+    const [port, setPort] = useState(connection?.port?.toString() ?? "");
     const [invalidPort, setInvalidPort] = useState(false);
-    const [user, setUser] = useState("");
-    const [authentication, setAuthentication] = useState("config");
-    const [identityFile, setIdentityFile] = useState("");
+    const [user, setUser] = useState(connection?.user ?? "");
+    const [authentication, setAuthentication] = useState<string>(connection?.authentication ?? "config");
+    const [identityFile, setIdentityFile] = useState(connection?.identityFile ?? "");
     const [touched, setTouched] = useState({ name: false, host: false, identity: false });
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
@@ -35,34 +39,41 @@ export const AddConnectionPage = ({ onCreated }: { onCreated: (result: CreateCon
     const hostError = touched.host && !host.trim() && _("Enter a host.");
     const invalidIdentity = authentication === "identity" && !identityFile.startsWith("/");
     const identityError = (touched.identity || identityFile) && invalidIdentity && _("Enter an absolute path to the identity file.");
-    const valid = name.trim() && host.trim() && !invalidPort && !invalidIdentity;
+    const data: NewConnection = {
+        name: name.trim(),
+        type: "ssh",
+        host: host.trim(),
+        ...(port && { port: Number(port) }),
+        ...(user.trim() && { user: user.trim() }),
+        ...(authentication === "identity" ? { authentication: "identity", identityFile } : { authentication: "config" })
+    };
+    const changed = !connection || data.name !== connection.name.trim() || data.host !== connection.host ||
+        data.port !== connection.port || data.user !== connection.user ||
+        data.authentication !== connection.authentication || data.identityFile !== connection.identityFile;
+    const valid = changed && data.name && data.host && !invalidPort && !invalidIdentity;
 
     const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (submitting.current || !valid || !event.currentTarget.checkValidity())
             return;
 
-        const data: NewConnection = {
-            name: name.trim(),
-            type: "ssh",
-            host: host.trim(),
-            ...(port && { port: Number(port) }),
-            ...(user.trim() && { user: user.trim() }),
-            ...(authentication === "identity" ? { authentication: "identity", identityFile } : { authentication: "config" })
-        };
         const location = cockpit.location;
         submitting.current = true;
         setSaving(true);
         setError("");
         try {
-            const result = await createConnection(data);
+            const result = connection ? await updateConnection(connection, data) : await createConnection(data);
             if (location === cockpit.location)
-                onCreated(result);
+                onSaved(result);
         } catch (ex) {
             submitting.current = false;
             setSaving(false);
             const message = ex && typeof ex === "object" && "message" in ex ? ex.message : null;
-            if (message === "invalid-profile")
+            if (message === "connection-conflict")
+                setError(_("This connection has changed since you opened it. Reload the page to review the latest version."));
+            else if (message === "connection-not-found")
+                setError(_("This connection no longer exists."));
+            else if (message === "invalid-profile")
                 setError(_("Check the host, user and authentication settings. Enter the user and port separately from the host."));
             else if (message === "storage-access-denied")
                 setError(_("Could not save the connection. Check access to your configuration directory."));
@@ -76,11 +87,11 @@ export const AddConnectionPage = ({ onCreated }: { onCreated: (result: CreateCon
             <PageBreadcrumb hasBodyWrapper={false}>
                 <Breadcrumb aria-label={_("Breadcrumb")}>
                     <BreadcrumbItem to="#/connections">{_("Connections")}</BreadcrumbItem>
-                    <BreadcrumbItem isActive>{_("Add connection")}</BreadcrumbItem>
+                    <BreadcrumbItem isActive>{title}</BreadcrumbItem>
                 </Breadcrumb>
             </PageBreadcrumb>
             <PageSection hasBodyWrapper={false}>
-                <Title headingLevel="h1">{_("Add connection")}</Title>
+                <Title headingLevel="h1">{title}</Title>
             </PageSection>
             <PageSection isFilled hasBodyWrapper={false}>
                 <Form isHorizontal isWidthLimited onSubmit={handleSubmit}>
@@ -171,7 +182,7 @@ export const AddConnectionPage = ({ onCreated }: { onCreated: (result: CreateCon
                                 variant="primary" type="submit" isDisabled={!valid || saving}
                                 isLoading={saving} spinnerAriaLabel={_("Saving connection")}
                             >
-                                {_("Add connection")}
+                                {connection ? _("Save") : _("Add connection")}
                             </Button>
                         </ActionListItem>
                         <ActionListItem>
