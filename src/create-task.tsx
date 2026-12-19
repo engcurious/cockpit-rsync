@@ -3,10 +3,12 @@
 import React, { useState } from 'react';
 import { Breadcrumb, BreadcrumbItem } from '@patternfly/react-core/dist/esm/components/Breadcrumb/index.js';
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
+import { Checkbox, type CheckboxProps } from '@patternfly/react-core/dist/esm/components/Checkbox/index.js';
 import { Form, FormGroup, FormSection } from '@patternfly/react-core/dist/esm/components/Form/index.js';
 import { FormSelect, FormSelectOption } from '@patternfly/react-core/dist/esm/components/FormSelect/index.js';
 import { InputGroup, InputGroupItem } from '@patternfly/react-core/dist/esm/components/InputGroup/index.js';
 import { PageBreadcrumb, PageSection } from '@patternfly/react-core/dist/esm/components/Page/index.js';
+import { Popover } from '@patternfly/react-core/dist/esm/components/Popover/index.js';
 import { TextInput } from '@patternfly/react-core/dist/esm/components/TextInput/index.js';
 import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
@@ -14,6 +16,7 @@ import { Split, SplitItem } from '@patternfly/react-core/dist/esm/layouts/Split/
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import { FolderOpenIcon } from '@patternfly/react-icons/dist/esm/icons/folder-open-icon.js';
 import { MinusCircleIcon } from '@patternfly/react-icons/dist/esm/icons/minus-circle-icon.js';
+import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons/dist/esm/icons/outlined-question-circle-icon.js';
 
 import cockpit from 'cockpit';
 import { FileChooser } from 'cockpit/react/FileChooser';
@@ -30,31 +33,61 @@ const MachineSelect = ({ id }: { id: string }) => (
     </FormGroup>
 );
 
-const FolderInput = ({ browseLabel, ...inputProps }: {
+const TaskCheckbox = ({ label, help, ...props }: Omit<CheckboxProps, "ref" | "label"> & { label: string; help: string }) => (
+    <Flex alignItems={{ default: "alignItemsCenter" }} flexWrap={{ default: "nowrap" }} spaceItems={{ default: "spaceItemsSm" }}>
+        <Checkbox {...props} label={label} />
+        <Popover maxWidth="min(20rem, 66vw)" aria-label={label} bodyContent={help} closeBtnAriaLabel={_("Close")}>
+            <Button
+                variant="plain" type="button" hasNoPadding icon={<OutlinedQuestionCircleIcon />}
+                aria-label={cockpit.format(_("Help for $0"), label)}
+            />
+        </Popover>
+    </Flex>
+);
+
+const withoutTrailingSlashes = (path: string) => path.replace(/\/+$/, "") || "/";
+
+const FolderInput = ({ browseLabel, source, ...inputProps }: {
     id: string;
     'aria-label'?: string;
     browseLabel: string;
+    source?: boolean;
     autoFocus?: boolean;
 }) => {
     const dialogs = useDialogs();
     const [path, setPath] = useState("");
+    const directory = source && path ? withoutTrailingSlashes(path) : path;
 
     const browse = () => dialogs.show(
         <FileChooser
-            title={browseLabel} onlyDirectories path={path.startsWith("/") ? path : ""}
-            action={async selected => setPath(selected)}
+            title={browseLabel} onlyDirectories path={directory.startsWith("/") ? directory : ""}
+            action={async selected => {
+                const next = source ? withoutTrailingSlashes(selected) : selected;
+                if (next !== directory)
+                    setPath(next);
+            }}
         />
     );
 
     return (
-        <InputGroup>
-            <InputGroupItem isFill>
-                <TextInput {...inputProps} isRequired value={path} onChange={(_, value) => setPath(value)} />
-            </InputGroupItem>
-            <InputGroupItem>
-                <Button variant="control" icon={<FolderOpenIcon />} aria-label={browseLabel} onClick={browse} />
-            </InputGroupItem>
-        </InputGroup>
+        <Flex direction={{ default: "column" }} spaceItems={{ default: "spaceItemsXs" }}>
+            <InputGroup>
+                <InputGroupItem isFill>
+                    <TextInput {...inputProps} isRequired value={path} onChange={(_, value) => setPath(value)} />
+                </InputGroupItem>
+                <InputGroupItem>
+                    <Button variant="control" icon={<FolderOpenIcon />} aria-label={browseLabel} onClick={browse} />
+                </InputGroupItem>
+            </InputGroup>
+            {source &&
+            <TaskCheckbox
+                id={`${inputProps.id}-contents`}
+                label={_("Copy only the contents of this folder")}
+                help={_("Copy the files and subdirectories inside this folder directly into the destination, without creating the source folder itself.")}
+                isChecked={path.endsWith("/")} isDisabled={!path || directory === "/"}
+                onChange={(_, checked) => setPath(checked ? path + "/" : directory)}
+            />}
+        </Flex>
     );
 };
 
@@ -74,7 +107,7 @@ const SourcePaths = () => {
                     <Split key={id}>
                         <SplitItem isFilled>
                             <FolderInput
-                                id={`task-source-${id}`} autoFocus={id !== 0}
+                                id={`task-source-${id}`} source autoFocus={id !== 0}
                                 aria-label={cockpit.format(_("Source path $0"), index + 1)}
                                 browseLabel={cockpit.format(_("Browse for source folder $0"), index + 1)}
                             />
@@ -124,6 +157,30 @@ export const CreateTaskPage = () => (
                     <MachineSelect id="task-destination-machine" />
                     <FormGroup label={_("Path")} fieldId="task-destination" isRequired>
                         <FolderInput id="task-destination" browseLabel={_("Browse for destination folder")} />
+                    </FormGroup>
+                </FormSection>
+                <FormSection title={_("Synchronization options")} titleElement="h2">
+                    <FormGroup isStack>
+                        <TaskCheckbox
+                            id="task-recursive" label={_("Include subdirectories")} defaultChecked
+                            help={_("Copy files from this folder and all its subdirectories.")}
+                        />
+                        <TaskCheckbox
+                            id="task-times" label={_("Preserve modification times")} defaultChecked
+                            help={_("Keep the original modification date and time of transferred files.")}
+                        />
+                        <TaskCheckbox
+                            id="task-permissions" label={_("Preserve permissions")}
+                            help={_("Keep the original file and directory permission settings.")}
+                        />
+                        <TaskCheckbox
+                            id="task-links" label={_("Preserve symbolic links")}
+                            help={_("Copy symbolic links as links instead of copying the files they point to.")}
+                        />
+                        <TaskCheckbox
+                            id="task-delete" label={_("Delete extraneous destination files")} isDisabled
+                            help={_("Remove files from the destination that are no longer present in the source. This option is currently unavailable.")}
+                        />
                     </FormGroup>
                 </FormSection>
                 <Flex>

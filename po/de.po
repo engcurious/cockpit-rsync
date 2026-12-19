@@ -226,63 +226,123 @@ msgstr "Speichern"
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: src/create-task.tsx:25
+#: src/create-task.tsx:28
 msgid "Machine"
 msgstr "Rechner"
 
-#: src/create-task.tsx:27
+#: src/create-task.tsx:30
 msgid "Local machine"
 msgstr "Lokaler Rechner"
 
-#: src/create-task.tsx:28
+#: src/create-task.tsx:31
 msgid "Remote machine"
 msgstr "Entfernter Rechner"
 
-#: src/create-task.tsx:71
+#: src/create-task.tsx:39
+msgid "Close"
+msgstr "Schließen"
+
+#: src/create-task.tsx:42
+msgid "Help for $0"
+msgstr "Hilfe zu: $0"
+
+#: src/create-task.tsx:85
+msgid "Copy only the contents of this folder"
+msgstr "Nur den Inhalt dieses Ordners kopieren"
+
+#: src/create-task.tsx:86
+msgid "Copy the files and subdirectories inside this folder directly into the destination, without creating the source folder itself."
+msgstr "Die Dateien und Unterverzeichnisse dieses Ordners direkt ins Ziel kopieren, ohne den Quellordner selbst anzulegen."
+
+#: src/create-task.tsx:104
 msgid "Paths"
 msgstr "Pfade"
 
-#: src/create-task.tsx:78
+#: src/create-task.tsx:111
 msgid "Source path $0"
 msgstr "Quellpfad $0"
 
-#: src/create-task.tsx:79
+#: src/create-task.tsx:112
 msgid "Browse for source folder $0"
 msgstr "Quellordner $0 auswählen"
 
-#: src/create-task.tsx:86
+#: src/create-task.tsx:119
 msgid "Remove source $0"
 msgstr "Quelle $0 entfernen"
 
-#: src/create-task.tsx:93
+#: src/create-task.tsx:126
 msgid "Add source"
 msgstr "Quelle hinzufügen"
 
-#: src/create-task.tsx:114
+#: src/create-task.tsx:147
 msgid "Task details"
 msgstr "Aufgabendetails"
 
-#: src/create-task.tsx:119
+#: src/create-task.tsx:152
 msgid "Source"
 msgstr "Quelle"
 
-#: src/create-task.tsx:123
+#: src/create-task.tsx:156
 msgid "Destination"
 msgstr "Ziel"
 
-#: src/create-task.tsx:125
+#: src/create-task.tsx:158
 msgid "Path"
 msgstr "Pfad"
 
-#: src/create-task.tsx:126
+#: src/create-task.tsx:159
 msgid "Browse for destination folder"
 msgstr "Zielordner auswählen"
 
-#: src/create-task.tsx:130
+#: src/create-task.tsx:162
+msgid "Synchronization options"
+msgstr "Synchronisierungsoptionen"
+
+#: src/create-task.tsx:165
+msgid "Include subdirectories"
+msgstr "Unterverzeichnisse einbeziehen"
+
+#: src/create-task.tsx:166
+msgid "Copy files from this folder and all its subdirectories."
+msgstr "Dateien aus diesem Ordner und allen Unterverzeichnissen kopieren."
+
+#: src/create-task.tsx:169
+msgid "Preserve modification times"
+msgstr "Änderungszeiten beibehalten"
+
+#: src/create-task.tsx:170
+msgid "Keep the original modification date and time of transferred files."
+msgstr "Das ursprüngliche Änderungsdatum und die Uhrzeit der übertragenen Dateien beibehalten."
+
+#: src/create-task.tsx:173
+msgid "Preserve permissions"
+msgstr "Berechtigungen beibehalten"
+
+#: src/create-task.tsx:174
+msgid "Keep the original file and directory permission settings."
+msgstr "Die ursprünglichen Berechtigungen für Dateien und Verzeichnisse beibehalten."
+
+#: src/create-task.tsx:177
+msgid "Preserve symbolic links"
+msgstr "Symbolische Links beibehalten"
+
+#: src/create-task.tsx:178
+msgid "Copy symbolic links as links instead of copying the files they point to."
+msgstr "Symbolische Links als Links kopieren, statt die Dateien zu kopieren, auf die sie verweisen."
+
+#: src/create-task.tsx:181
+msgid "Delete extraneous destination files"
+msgstr "Überflüssige Dateien im Ziel löschen"
+
+#: src/create-task.tsx:182
+msgid "Remove files from the destination that are no longer present in the source. This option is currently unavailable."
+msgstr "Dateien aus dem Ziel entfernen, die in der Quelle nicht mehr vorhanden sind. Diese Option ist derzeit nicht verfügbar."
+
+#: src/create-task.tsx:187
 msgid "Create"
 msgstr "Erstellen"
 
-#: src/create-task.tsx:131
+#: src/create-task.tsx:188
 msgid "Preview changes"
 msgstr "Änderungen anzeigen"
 

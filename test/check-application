@@ -167,6 +167,17 @@ class TestApplication(testlib.MachineCase):
         b.wait_visible("button[aria-label='Quellordner 1 auswählen']")
         b.wait_visible("button[aria-label='Quellordner 2 auswählen']")
         b.wait_visible("button[aria-label='Zielordner auswählen']")
+        b.wait_in_text("#app form", "Synchronisierungsoptionen")
+        b.wait_text("label[for='task-source-0-contents']", "Nur den Inhalt dieses Ordners kopieren")
+        b.wait_text("label[for='task-recursive']", "Unterverzeichnisse einbeziehen")
+        b.wait_text("label[for='task-times']", "Änderungszeiten beibehalten")
+        b.wait_text("label[for='task-permissions']", "Berechtigungen beibehalten")
+        b.wait_text("label[for='task-links']", "Symbolische Links beibehalten")
+        b.wait_text("label[for='task-delete']", "Überflüssige Dateien im Ziel löschen")
+        b.click("button[aria-label='Hilfe zu: Berechtigungen beibehalten']")
+        b.wait_in_text("[role=dialog]", "Die ursprünglichen Berechtigungen für Dateien und Verzeichnisse beibehalten.")
+        b.click("[role=dialog] button[aria-label='Schließen']")
+        b.wait_not_present("[role=dialog]")
         b.click("#app form button:contains('Abbrechen')")
         b.wait_text(selected, "Aufgaben")
         b.click(other)
@@ -198,7 +209,7 @@ class TestApplication(testlib.MachineCase):
         self.login_and_go("/rsync", superuser=False)
         trigger = '#app [role="tabpanel"]:not([hidden]) button:enabled'
         selected = '#app [role="tab"][aria-selected="true"]'
-        sources = "#app input[id^='task-source-']"
+        sources = "#app input[type=text][id^='task-source-']"
         add = "#app form button:contains('Add source')"
         remove = "#app form button[aria-label^='Remove source ']"
 
@@ -218,7 +229,7 @@ class TestApplication(testlib.MachineCase):
         b.reload()
         b.enter_page("/rsync")
         b.wait_text("#app h1", "Create task")
-        for section in ("Task details", "Source", "Destination"):
+        for section in ("Task details", "Source", "Destination", "Synchronization options"):
             b.wait_visible(f"#app form h2:contains('{section}')")
         for machine in ("#task-source-machine", "#task-destination-machine"):
             b.wait_count(f"{machine} option", 2)
@@ -233,8 +244,18 @@ class TestApplication(testlib.MachineCase):
             b.wait_count(sources, 1)
             b.wait_val(f"{sources}:required", "")
             b.wait_not_present(remove)
+            b.wait_visible("#task-source-0-contents:disabled:not(:checked)")
+            b.wait_count("#app form input[type=checkbox]", 6)
+            for option in ("recursive", "times"):
+                b.wait_visible(f"#task-{option}:enabled:checked")
+            for option in ("permissions", "links"):
+                b.wait_visible(f"#task-{option}:enabled:not(:checked)")
+            b.wait_visible("#task-delete:disabled:not(:checked)")
 
         check_empty()
+        for option in ("recursive", "times", "permissions", "links"):
+            b.click(f"#task-{option}")
+            self.assertEqual(b.get_checked(f"#task-{option}"), option in ("permissions", "links"))
         b.set_input_text("#task-name", "Backup")
         b.set_input_text("#task-destination", "/backup")
         b.set_input_text(sources, "/first/")
@@ -248,6 +269,8 @@ class TestApplication(testlib.MachineCase):
         b.wait_count(sources, 2)
         b.wait_val("#task-source-0", "/first/")
         b.wait_val("#task-source-2", "/third")
+        b.wait_visible("#task-source-0-contents:checked")
+        b.wait_visible("#task-source-2-contents:not(:checked)")
         b.click("button[aria-label='Remove source 1']")
         b.wait_count(sources, 1)
         b.wait_val(sources, "/third")
@@ -263,6 +286,65 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(selected, "Tasks")
         b.click(trigger)
         check_empty()
+
+    def testSourceContents(self):
+        b = self.browser
+        self.login_and_go("/rsync#/tasks/add", superuser=False)
+        source = "#task-source-0"
+        contents = "#task-source-0-contents"
+        manual = "  Grüße //Überblick  "
+        b.set_input_text(source, "/")
+        b.wait_visible(f"{contents}:disabled:checked")
+        b.wait_val(source, "/")
+        b.set_input_text(source, manual + "///")
+        b.wait_visible(f"{contents}:enabled:checked")
+        b.wait_val(source, manual + "///")
+        b.click(contents)
+        b.wait_val(source, manual)
+        b.focus(contents)
+        b.key("Space")
+        b.wait_val(source, manual + "/")
+        b.set_input_text(source, manual)
+        b.wait_visible(f"{contents}:enabled:not(:checked)")
+        b.click("#app form button:contains('Add source')")
+        b.set_input_text("#task-source-1", "/second")
+        b.click("#task-source-1-contents")
+        b.wait_val("#task-source-1", "/second/")
+        b.wait_val(source, manual)
+        b.wait_visible(f"{contents}:not(:checked)")
+        b.click("button[aria-label='Remove source 1']")
+        b.wait_val("#task-source-1", "/second/")
+        b.wait_visible("#task-source-1-contents:checked")
+        b.set_input_text("#task-source-1", "")
+        b.wait_visible("#task-source-1-contents:disabled:not(:checked)")
+
+    def testTaskHelp(self):
+        b = self.browser
+        self.login_and_go("/rsync#/tasks/add", superuser=False)
+        b.click("button[aria-label='Help for Copy only the contents of this folder']")
+        b.wait_in_text("[role=dialog]", "without creating the source folder itself.")
+        b.wait_visible("[role=dialog] button:focus")
+        b.click("#app h1")
+        b.wait_not_present("[role=dialog]")
+        b.wait_val("#task-source-0", "")
+        b.focus("#task-recursive")
+        b.key("Tab")
+        help_button = "button[aria-label='Help for Include subdirectories']"
+        b.wait_visible(f"{help_button}:focus")
+        b.key("Enter")
+        b.wait_in_text("[role=dialog]", "Copy files from this folder and all its subdirectories.")
+        b.wait_visible("[role=dialog] button:focus")
+        b.key("Escape")
+        b.wait_not_present("[role=dialog]")
+        b.wait_visible(f"{help_button}:focus")
+        b.wait_visible("#task-recursive:checked")
+        b.focus("button[aria-label='Help for Delete extraneous destination files']")
+        b.key("Space")
+        b.wait_in_text("[role=dialog]", "This option is currently unavailable.")
+        b.wait_visible("[role=dialog] button:focus")
+        b.key("Escape")
+        b.wait_not_present("[role=dialog]")
+        b.wait_visible("#task-delete:disabled:not(:checked)")
 
     def testTaskFolders(self):
         b = self.browser
@@ -286,7 +368,13 @@ class TestApplication(testlib.MachineCase):
         b.wait_val("#task-source-0", manual)
 
         b.click("#app form button:contains('Add source')")
-        b.set_input_text("#task-source-1", "/usr")
+        b.set_input_text("#task-source-1", "/usr/")
+        b.click(second)
+        b.wait_visible(chooser.file("share"))
+        b.click(chooser.apply_button())
+        b.wait_visible(f"{second}:focus")
+        b.wait_val("#task-source-1", "/usr/")
+        b.wait_visible("#task-source-1-contents:checked")
         b.click(second)
         b.wait_visible(chooser.file("share"))
         b.wait_not_present(".file-chooser-listing-body tr[data-type]:not([data-type='dir'])")
@@ -294,6 +382,7 @@ class TestApplication(testlib.MachineCase):
         b.click(chooser.apply_button())
         b.wait_visible(f"{second}:focus")
         b.wait_val("#task-source-1", "/usr/share")
+        b.wait_visible("#task-source-1-contents:not(:checked)")
         b.wait_val("#task-destination", "/usr/")
 
         b.click(destination)
