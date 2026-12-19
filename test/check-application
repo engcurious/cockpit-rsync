@@ -4,6 +4,8 @@
 # See https://github.com/cockpit-project/cockpit/blob/main/test/common/testlib.py
 # "class Browser" and "class MachineCase" for the available API.
 
+import json
+
 import testlib
 
 
@@ -15,7 +17,7 @@ class TestApplication(testlib.MachineCase):
     def testBasic(self):
         b = self.browser
 
-        self.login_and_go("/rsync")
+        self.login_and_go("/rsync", superuser=False)
         selected = '#app [role="tab"][aria-selected="true"]'
         other = '#app [role="tab"][aria-selected="false"]'
         panel = '#app [role="tabpanel"]:not([hidden])'
@@ -63,6 +65,8 @@ class TestApplication(testlib.MachineCase):
             b.wait_val(f"#connection-{field}", "")
         b.wait_visible("#connection-name:required")
         b.wait_visible("#connection-host:required")
+        b.wait_visible("#connection-port:optional")
+        b.wait_visible("#connection-user:optional")
         b.wait_in_text("#app form", "Enter a hostname, IP address or SSH alias.")
         b.wait_attr("#connection-port", "placeholder", "Default")
         b.wait_attr("#connection-port", "min", "1")
@@ -82,24 +86,37 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(test_button, "Test connection")
         b.wait_visible(add_button)
 
+        b.set_input_text("#connection-name", " ")
+        b.wait_in_text("#connection-name-helper", "Enter a name.")
+        b.focus("#connection-host")
+        b.blur("#connection-host")
+        b.wait_in_text("#connection-host-helper", "Enter a host.")
         for field, value in fields.items():
-            b.set_val(f"#connection-{field}", value)
+            b.set_input_text(f"#connection-{field}", value)
+        for invalid in ("0", "65536", "1.5"):
+            b.set_input_text("#connection-port", invalid)
+            b.wait_in_text("#connection-port-helper", "Enter a whole number")
+            b.wait_visible(add_button)
+        b.set_input_text("#connection-port", "")
+        b.wait_visible("#app form button[type=submit]:enabled")
         b.select_from_dropdown(auth, "identity")
         b.focus(auth)
         b.key("ArrowDown")
         b.wait_val(auth, "identity")
         b.wait_val(f"{identity}:required", "")
-        b.set_val(identity, "/home/backup/.ssh/id_ed25519")
-        b.focus(identity)
-        b.key("Enter")
-        b.wait_text(test_button, "Test connection")
+        b.set_input_text(identity, "relative")
+        b.wait_in_text("#connection-identity-helper", "Enter an absolute path")
         b.wait_visible(add_button)
+        b.set_input_text(identity, "/nonexistent/identity")
+        b.wait_visible("#app form button[type=submit]:enabled")
+        b.wait_text(test_button, "Test connection")
         b.select_from_dropdown(auth, "config")
         b.wait_not_present(identity)
         b.select_from_dropdown(auth, "identity")
         b.wait_val(identity, "")
         b.click("#app form button:contains('Cancel')")
         b.wait_text(selected, "Connections")
+        b.wait_text(f"{panel} h2", "No connections")
 
         b.click(trigger)
         b.wait_text("#app h1", "Add connection")
@@ -157,6 +174,89 @@ class TestApplication(testlib.MachineCase):
         b.wait_visible("#app form button:disabled:contains('Verbindung hinzufügen')")
         b.click("#app form button:contains('Abbrechen')")
         b.wait_text(selected, "Verbindungen")
+
+    def testConnections(self):
+        b = self.browser
+        m = self.machine
+        directory = "/home/admin/.config/cockpit-rsync/connections"
+        self.restore_dir("/home/admin/.config")
+        m.execute(f"test ! -e {directory}")
+        self.login_and_go("/rsync#/connections", superuser=False)
+        add = "#app button:contains('Add connection')"
+        submit = "#app form button[type=submit]:enabled"
+        rows = "#app table tbody tr"
+        b.wait_text('#app [role="tabpanel"]:not([hidden]) h2', "No connections")
+        b.click(add)
+        b.set_input_text("#connection-name", "Home NAS")
+        b.set_input_text("#connection-host", "user@nas")
+        b.click(submit)
+        b.wait_in_text("#app form", "Check the host")
+        b.wait_val("#connection-name", "Home NAS")
+        b.wait_val("#connection-host", "user@nas")
+        b.set_input_text("#connection-host", "nas_alias")
+        b.eval_js("document.querySelector('form').requestSubmit(); document.querySelector('form').requestSubmit()")
+        b.wait_text("#app [role=tab][aria-selected=true]", "Connections")
+        b.wait_count(rows, 1)
+        for index, value in enumerate(("Home NAS", "SSH", "nas_alias", "Default", "SSH configuration"), 1):
+            b.wait_text(f"{rows} > :nth-child({index})", value)
+        self.assertEqual(json.loads(m.execute(f"cat {directory}/*.json")),
+                         {"version": 1, "name": "Home NAS", "type": "ssh", "host": "nas_alias",
+                          "authentication": "config"})
+
+        b.click(add)
+        b.set_input_text("#connection-name", "Backup")
+        b.set_input_text("#connection-host", "backup.example.org")
+        b.set_input_text("#connection-port", "2222")
+        b.set_input_text("#connection-user", "archive")
+        b.select_from_dropdown("#connection-authentication", "identity")
+        b.set_input_text("#connection-identity", "/nonexistent/test-identity")
+        # Exercise warning reconciliation using the real published UUID, without inducing a disk fault.
+        b.eval_js("""(() => {
+            const spawn = cockpit.spawn;
+            cockpit.spawn = (...args) => {
+                const process = spawn(...args);
+                if (args[0].at(-1) === "create") {
+                    cockpit.spawn = spawn;
+                    const input = process.input;
+                    const warnings = ["cleanup-failed", "durability-uncertain"];
+                    process.input = data => input.call(process, data).then(out =>
+                        JSON.stringify({ id: JSON.parse(out).id, warnings }));
+                }
+                return process;
+            };
+        })()""")
+        b.click(submit)
+        b.wait_count(rows, 2)
+        b.wait_in_text("#app", "temporary file could not be removed")
+        b.wait_in_text("#app", "may not survive a system crash")
+        self.assertNotIn("could not be verified", b.text("#app"))
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_count(rows, 2)
+        b.wait_in_text("#app table", "Home NAS")
+        for value in ("backup.example.org", "2222", "archive"):
+            b.wait_in_text(f"{rows}:contains('Backup')", value)
+        self.assertNotIn("test-identity", b.text("#app"))
+        profiles = json.loads(m.execute(
+            f"cd {directory} && python3 -c 'import json, pathlib; "
+            'print(json.dumps([json.loads(p.read_text()) for p in pathlib.Path().glob("*.json")]))\''
+        ))
+        self.assertEqual(len(profiles), 2)
+        self.assertIn({"version": 1, "name": "Backup", "host": "backup.example.org", "type": "ssh",
+                       "port": 2222, "user": "archive", "authentication": "identity",
+                       "identityFile": "/nonexistent/test-identity"}, profiles)
+
+        m.execute(f"touch {directory}/invalid.json")
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_in_text("#app", "Some connection profiles are invalid or unreadable.")
+        b.wait_count(rows, 2)
+        m.execute(f"chmod 755 {directory}")
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_in_text("#app", "Could not load connections")
+        b.wait_not_present("#app table")
+        b.wait_not_present("#app h2:contains('No connections')")
 
 
 if __name__ == '__main__':
