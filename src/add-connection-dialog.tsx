@@ -16,6 +16,7 @@ const _ = cockpit.gettext;
 
 export const AddConnectionDialog = () => {
     const Dialogs = useDialogs();
+    const handleClose = Dialogs.close;
     const [authentication, setAuthentication] = useState("config");
 
     const onEscape = ({ target }: KeyboardEvent) => {
@@ -29,10 +30,16 @@ export const AddConnectionDialog = () => {
     };
 
     return (
-        <Modal isOpen position="top" variant="medium" aria-labelledby="add-connection-title"
-               elementToFocus="#connection-name" onEscapePress={onEscape}>
+        <Modal
+            isOpen
+            position="top"
+            variant="medium"
+            aria-labelledby="add-connection-title"
+            elementToFocus="#connection-name"
+            onEscapePress={onEscape}
+        >
             {/* PatternFly 6.7's automatic close button does not expose its accessible label. */}
-            <ModalBoxCloseButton aria-label={_("Close")} onClose={Dialogs.close} />
+            <ModalBoxCloseButton aria-label={_("Close")} onClose={handleClose} />
             <ModalHeader title={_("Add connection")} labelId="add-connection-title" />
             <ModalBody>
                 <Form isHorizontal onSubmit={event => event.preventDefault()}>
@@ -60,8 +67,11 @@ export const AddConnectionDialog = () => {
                         <TextInput id="connection-user" placeholder={_("Use SSH configuration")} />
                     </FormGroup>
                     <FormGroup label={_("Authentication")} fieldId="connection-authentication">
-                        <FormSelect id="connection-authentication" value={authentication}
-                                    onChange={(_, value) => setAuthentication(value)}>
+                        <FormSelect
+                            id="connection-authentication"
+                            value={authentication}
+                            onChange={(_, value) => setAuthentication(value)}
+                        >
                             <FormSelectOption value="config" label={_("SSH configuration")} />
                             <FormSelectOption value="identity" label={_("SSH identity file")} />
                             <FormSelectOption value="password" label={_("Password")} isDisabled />
@@ -78,7 +88,7 @@ export const AddConnectionDialog = () => {
             </ModalBody>
             <ModalFooter>
                 <Button variant="primary" isDisabled>{_("Add")}</Button>
-                <Button variant="link" onClick={Dialogs.close}>{_("Cancel")}</Button>
+                <Button variant="link" onClick={handleClose}>{_("Cancel")}</Button>
             </ModalFooter>
         </Modal>
     );
