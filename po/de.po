@@ -226,6 +226,58 @@ msgstr "Speichern"
 msgid "Cancel"
 msgstr "Abbrechen"
 
+#: src/create-task.tsx:21
+msgid "Machine"
+msgstr "Rechner"
+
+#: src/create-task.tsx:23
+msgid "Local machine"
+msgstr "Lokaler Rechner"
+
+#: src/create-task.tsx:24
+msgid "Remote machine"
+msgstr "Entfernter Rechner"
+
+#: src/create-task.tsx:39
+msgid "Paths"
+msgstr "Pfade"
+
+#: src/create-task.tsx:46
+msgid "Source path $0"
+msgstr "Quellpfad $0"
+
+#: src/create-task.tsx:53
+msgid "Remove source $0"
+msgstr "Quelle $0 entfernen"
+
+#: src/create-task.tsx:60
+msgid "Add source"
+msgstr "Quelle hinzufügen"
+
+#: src/create-task.tsx:81
+msgid "Task details"
+msgstr "Aufgabendetails"
+
+#: src/create-task.tsx:86
+msgid "Source"
+msgstr "Quelle"
+
+#: src/create-task.tsx:90
+msgid "Destination"
+msgstr "Ziel"
+
+#: src/create-task.tsx:92
+msgid "Path"
+msgstr "Pfad"
+
+#: src/create-task.tsx:97
+msgid "Create"
+msgstr "Erstellen"
+
+#: src/create-task.tsx:98
+msgid "Preview changes"
+msgstr "Änderungen anzeigen"
+
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:6
 msgid "File synchronization with rsync"
 msgstr "Dateisynchronisierung mit rsync"

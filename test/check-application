@@ -27,7 +27,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(other, "Connections")
         b.wait_text(f"{panel} h2", "No rsync tasks created in Cockpit")
         b.wait_in_text(panel, "Create a task to synchronize files from one or more sources to a destination.")
-        b.wait_text(f"{panel} button:disabled", "Create task")
+        b.wait_text(f"{panel} button:enabled", "Create task")
         b.click(other)
         b.wait_text(selected, "Connections")
         b.wait_text(f"{panel} h2", "No connections")
@@ -129,7 +129,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(selected, "Connections")
         b.click(other)
         b.wait_text(selected, "Tasks")
-        b.wait_text(f"{panel} button:disabled", "Create task")
+        b.wait_text(trigger, "Create task")
 
         # change language to German
         b.switch_to_top()
@@ -151,7 +151,20 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(f"{panel} h2", "Keine in Cockpit erstellten rsync-Aufgaben")
         b.wait_in_text(panel, "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen "
                        "mit einem Ziel zu synchronisieren.")
-        b.wait_text(f"{panel} button:disabled", "Aufgabe erstellen")
+        b.wait_text(trigger, "Aufgabe erstellen")
+        b.click(trigger)
+        b.wait_text("#app h1", "Aufgabe erstellen")
+        b.wait_text(breadcrumb, "Aufgaben")
+        for text in ("Aufgabendetails", "Quelle", "Pfade", "Ziel", "Pfad"):
+            b.wait_in_text("#app form", text)
+        b.wait_count("#app form option:checked:contains('Lokaler Rechner')", 2)
+        b.wait_count("#app form option:disabled:contains('Entfernter Rechner')", 2)
+        b.wait_text("#app form button[type=submit]:disabled", "Erstellen")
+        b.wait_visible("#app form button:disabled:contains('Änderungen anzeigen')")
+        b.click("#app form button:contains('Quelle hinzufügen')")
+        b.wait_visible("button[aria-label='Quelle 2 entfernen']")
+        b.click("#app form button:contains('Abbrechen')")
+        b.wait_text(selected, "Aufgaben")
         b.click(other)
         b.wait_text(selected, "Verbindungen")
         b.wait_text(f"{panel} h2", "Keine Verbindungen")
@@ -175,6 +188,77 @@ class TestApplication(testlib.MachineCase):
         b.wait_visible("#app form button:disabled:contains('Verbindung hinzufügen')")
         b.click("#app form button:contains('Abbrechen')")
         b.wait_text(selected, "Verbindungen")
+
+    def testCreateTask(self):
+        b = self.browser
+        self.login_and_go("/rsync", superuser=False)
+        trigger = '#app [role="tabpanel"]:not([hidden]) button:enabled'
+        selected = '#app [role="tab"][aria-selected="true"]'
+        sources = "#app input[id^='task-source-']"
+        add = "#app form button:contains('Add source')"
+        remove = "#app form button[aria-label^='Remove source ']"
+
+        b.click(trigger)
+        b.wait_text("#app h1", "Create task")
+        b.wait_text("#app nav a", "Tasks")
+        b.wait_in_text("#app nav", "Create task")
+        b.switch_to_top()
+        b.wait_js_cond("window.location.hash === '#/tasks/add'")
+        b.eval_js("window.history.back()")
+        b.enter_page("/rsync")
+        b.wait_text(selected, "Tasks")
+        b.switch_to_top()
+        b.eval_js("window.history.forward()")
+        b.enter_page("/rsync")
+        b.wait_text("#app h1", "Create task")
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_text("#app h1", "Create task")
+        for section in ("Task details", "Source", "Destination"):
+            b.wait_visible(f"#app form h2:contains('{section}')")
+        for machine in ("#task-source-machine", "#task-destination-machine"):
+            b.wait_count(f"{machine} option", 2)
+            b.wait_count(f"{machine} option:enabled:checked:contains('Local machine')", 1)
+            b.wait_count(f"{machine} option:disabled:contains('Remote machine')", 1)
+        b.wait_text("#app form button[type=submit]:disabled", "Create")
+        b.wait_visible("#app form button:disabled:contains('Preview changes')")
+
+        def check_empty():
+            b.wait_val("#task-name:required", "")
+            b.wait_val("#task-destination:required", "")
+            b.wait_count(sources, 1)
+            b.wait_val(f"{sources}:required", "")
+            b.wait_not_present(remove)
+
+        check_empty()
+        b.set_input_text("#task-name", "Backup")
+        b.set_input_text("#task-destination", "/backup")
+        b.set_input_text(sources, "/first/")
+        b.click(add)
+        b.wait_count(remove, 2)
+        b.wait_val("#task-source-1:required", "")
+        b.set_input_text("#task-source-1", "/second")
+        b.click(add)
+        b.set_input_text("#task-source-2", "/third")
+        b.click("button[aria-label='Remove source 2']")
+        b.wait_count(sources, 2)
+        b.wait_val("#task-source-0", "/first/")
+        b.wait_val("#task-source-2", "/third")
+        b.click("button[aria-label='Remove source 1']")
+        b.wait_count(sources, 1)
+        b.wait_val(sources, "/third")
+        b.wait_not_present(remove)
+        b.wait_count("#app form button:disabled", 2)
+        b.click("#app form button:contains('Cancel')")
+        b.wait_text(selected, "Tasks")
+        b.click(trigger)
+        check_empty()
+        b.set_input_text(sources, "/discard")
+        b.click(add)
+        b.click("#app nav a")
+        b.wait_text(selected, "Tasks")
+        b.click(trigger)
+        check_empty()
 
     def testConnections(self):
         b = self.browser

@@ -26,6 +26,7 @@ import { usePageLocation } from 'hooks';
 
 import { ConnectionFormPage } from './add-connection.jsx';
 import { listConnections, type Connection, type ConnectionList, type SaveConnectionResult } from './connections.js';
+import { CreateTaskPage } from './create-task.jsx';
 
 const _ = cockpit.gettext;
 
@@ -51,7 +52,9 @@ export const Application = () => {
                 ? <ConnectionFormPage onSaved={handleSaved} />
                 : editing
                     ? <EditConnection key={route} id={path.length === 3 ? path[1] : ""} onSaved={handleSaved} />
-                    : <Overview activeTab={route === "connections" ? "connections" : "tasks"} result={result} />}
+                    : route === "tasks/add"
+                        ? <CreateTaskPage />
+                        : <Overview activeTab={route === "connections" ? "connections" : "tasks"} result={result} />}
         </Page>
     );
 };
@@ -74,7 +77,7 @@ const Overview = ({ activeTab, result }: { activeTab: string, result: SaveConnec
                                 {_("Create a task to synchronize files from one or more sources to a destination.")}
                             </EmptyStateBody>
                             <EmptyStateFooter>
-                                <Button variant="primary" isDisabled>{_("Create task")}</Button>
+                                <Button variant="primary" onClick={() => cockpit.location.go("/tasks/add")}>{_("Create task")}</Button>
                             </EmptyStateFooter>
                         </EmptyState>
                     </Tab>
