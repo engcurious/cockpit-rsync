@@ -17,7 +17,7 @@ from pathlib import Path
 PROFILE_NAME = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json")
 
 
-def unique_fields(pairs):
+def reject_duplicate_fields(pairs):
     # The default JSON decoder silently keeps the last value for a repeated key.
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -25,7 +25,7 @@ def unique_fields(pairs):
     return obj
 
 
-def validate(profile):
+def validate_profile(profile):
     if not isinstance(profile, dict) or type(profile.get("version")) is not int:
         raise ValueError("invalid-profile")
     if profile["version"] != 1:
@@ -62,7 +62,7 @@ def validate(profile):
 
 
 @contextmanager
-def storage_directory(*, create):
+def open_storage_directory(*, create):
     base = Path(os.getenv("XDG_CONFIG_HOME") or "")
     if not base.is_absolute():
         base = Path.home() / ".config"
@@ -108,11 +108,11 @@ def update_connection(original, data):
     identifier = original.get("id")
     if not isinstance(identifier, str) or not PROFILE_NAME.fullmatch(identifier + ".json"):
         raise ValueError("invalid-profile")
-    validate({k: v for k, v in original.items() if k != "id"})
+    validate_profile({k: v for k, v in original.items() if k != "id"})
     return save_connection(data, original=original)
 
 
-def exchange_profile(directory, temporary, filename):
+def exchange_profile_files(directory, temporary, filename):
     # Linux RENAME_EXCHANGE (2) requires both names to exist. Unlike os.replace(),
     # it cannot recreate a profile removed after the last check.
     libc = ctypes.CDLL(None, use_errno=True)
@@ -127,7 +127,7 @@ def save_connection(data, *, original):
     if not isinstance(data, dict) or "version" in data:
         raise ValueError("invalid-profile")
     profile = {"version": 1, **data}
-    validate(profile)
+    validate_profile(profile)
     editing = original is not None
     identifier = original["id"] if editing else str(uuid.uuid4())
     filename = identifier + ".json"
@@ -135,7 +135,7 @@ def save_connection(data, *, original):
     published = False
     warnings = []
     try:
-        with storage_directory(create=not editing) as directory:
+        with open_storage_directory(create=not editing) as directory:
             if editing:
                 if directory is None:
                     raise FileNotFoundError
@@ -165,7 +165,7 @@ def save_connection(data, *, original):
                     latest = os.stat(filename, dir_fd=directory, follow_symlinks=False)
                     if not os.path.samestat(info, latest) or info.st_ctime_ns != latest.st_ctime_ns:
                         raise ValueError("connection-conflict")
-                    exchange_profile(directory, temporary, filename)
+                    exchange_profile_files(directory, temporary, filename)
                 else:
                     # A hard link publishes the complete file without overwriting an existing UUID.
                     os.link(temporary, filename, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
@@ -208,17 +208,17 @@ def read_profile(directory, identifier):
         elif info.st_nlink != 1:
             raise ValueError("unsafe-file")
         try:
-            profile = json.load(stream, object_pairs_hook=unique_fields)
+            profile = json.load(stream, object_pairs_hook=reject_duplicate_fields)
         except (ValueError, RecursionError) as exc:
             raise ValueError("malformed-json") from exc
-    validate(profile)
+    validate_profile(profile)
     return profile, info
 
 
 def list_connections():
     # Report individual bad files alongside valid profiles, but let directory access failures propagate.
     result = {"connections": [], "errors": []}
-    with storage_directory(create=False) as directory:
+    with open_storage_directory(create=False) as directory:
         if directory is None:
             return result
         for filename in sorted(os.listdir(directory)):
@@ -245,9 +245,11 @@ def list_connections():
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["create"]:
-            print(json.dumps(create_connection(json.load(sys.stdin.buffer, object_pairs_hook=unique_fields))))
+            print(json.dumps(create_connection(
+                json.load(sys.stdin.buffer, object_pairs_hook=reject_duplicate_fields)
+            )))
         elif sys.argv[1:] == ["update"]:
-            request = json.load(sys.stdin.buffer, object_pairs_hook=unique_fields)
+            request = json.load(sys.stdin.buffer, object_pairs_hook=reject_duplicate_fields)
             if not isinstance(request, dict) or request.keys() != {"original", "data"}:
                 sys.exit("invalid-profile")
             print(json.dumps(update_connection(request["original"], request["data"])))

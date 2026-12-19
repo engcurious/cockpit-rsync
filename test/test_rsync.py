@@ -38,7 +38,7 @@ class TestPreview(unittest.TestCase):
     def preview(self, **options):
         before = self.snapshot()
         try:
-            return rsync.preview({**self.request, **options})
+            return rsync.run_preview({**self.request, **options})
         finally:
             self.assertEqual(before, self.snapshot())
 
@@ -48,12 +48,12 @@ class TestPreview(unittest.TestCase):
                         dict(self.request, sources=[]), dict(self.request, sources=str(self.src)),
                         dict(self.request, destination=[str(self.dst)])):
             with self.subTest(invalid=invalid), self.assertRaises(rsync.PreviewError):
-                rsync.command(invalid)
+                rsync.build_preview_command(invalid)
         (self.src / "file").touch()
         for path in ("", "host:/path", "rsync://host/path", "relative", "/tmp/\0", None,
                      str(self.src / "file"), str(self.root / "missing")):
             with self.subTest(path=path), self.assertRaises(rsync.PreviewError):
-                rsync.command(dict(self.request, sources=[str(self.src), path]))
+                rsync.build_preview_command(dict(self.request, sources=[str(self.src), path]))
         with patch("sys.stdin", io.StringIO('{"times":true,"times":false}')):
             self.assertEqual(rsync.main()["error"], "invalid-request")
 
@@ -79,7 +79,7 @@ class TestPreview(unittest.TestCase):
         self.assertCountEqual([e["path"] for e in result["entries"]], ["second/", "second/child", "file"])
         self.assertEqual(result["summary"]["newDirectories"], 1)
         for key in ("times", "links", "perms"):
-            args = rsync.command({**self.request, key: True})
+            args = rsync.build_preview_command({**self.request, key: True})
             self.assertEqual(args[6:8], ["--" + key, "--"])
 
     def test_changes(self):
@@ -138,13 +138,13 @@ class TestPreview(unittest.TestCase):
 class TestOutput(unittest.TestCase):
     def collect(self, script):
         with subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            return rsync.collect(rsync.records(proc, lambda: False))
+            return rsync.summarize_changes(rsync.stream_rsync_records(proc, lambda: False))
 
     def test_malformed(self):
         for line in (b"unexpected", b"CHANGE|invalid|1|file", b"CHANGE|>f+++++++++|-1|file",
                      b"CHANGE|>f+++++++++|1|", b"CHANGE|>f+++++++++|0|" + b"x" * 17000):
             with self.assertRaisesRegex(rsync.PreviewError, "unexpected-output"):
-                rsync.collect([line])
+                rsync.summarize_changes([line])
         with self.assertRaisesRegex(rsync.PreviewError, "unexpected-output"):
             self.collect("print('CHANGE|>f+++++++++|3|cut', end='')")
 
@@ -162,7 +162,7 @@ class TestOutput(unittest.TestCase):
             b"CHANGE|>f.s.......|5|updated", None, b"CHANGE|>f+++++++++|2|last",
         ]
         with patch("sys.stdout", new_callable=io.StringIO) as output:
-            result = rsync.collect(lines)
+            result = rsync.summarize_changes(lines)
         self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()], [
             {"total": 2, "fileBytes": 7}, {"total": 5, "fileBytes": 12},
         ])

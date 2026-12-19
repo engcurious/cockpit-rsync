@@ -22,14 +22,14 @@ class PreviewError(Exception):
     pass
 
 
-def unique_fields(pairs):
+def reject_duplicate_fields(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
         raise PreviewError("invalid-request")
     return obj
 
 
-def directory(path):
+def resolve_directory(path):
     if not isinstance(path, str) or not path.startswith("/") or "\0" in path:
         raise PreviewError("invalid-path")
     path.encode("utf-8")
@@ -42,7 +42,7 @@ def directory(path):
         raise PreviewError("directory-error", str(exc)) from exc
 
 
-def command(request):
+def build_preview_command(request):
     if (not isinstance(request, dict) or request.keys() != {"sources", "destination", *OPTIONS}
             or not isinstance(request["sources"], list) or not request["sources"]
             or not all(isinstance(request[key], bool) for key in OPTIONS)):
@@ -50,9 +50,9 @@ def command(request):
     if not request["recursive"]:
         raise PreviewError("recursive-required")
 
-    destination = directory(request["destination"])
+    destination = resolve_directory(request["destination"])
     for path in request["sources"]:
-        source = directory(path)
+        source = resolve_directory(path)
         if source == destination or source in destination.parents or destination in source.parents:
             raise PreviewError("overlap", path)
 
@@ -62,7 +62,7 @@ def command(request):
     ]
 
 
-def classify(code):
+def classify_change(code):
     match = ITEM.fullmatch(code)
     if not match:
         raise PreviewError("unexpected-output")
@@ -79,7 +79,7 @@ def classify(code):
     raise PreviewError("unexpected-output")
 
 
-def collect(lines):
+def summarize_changes(lines):
     summary = dict(total=0, fileBytes=0, newFiles=0, updatedFiles=0,
                    newDirectories=0, metadataChanges=0, symbolicLinks=0)
     entries = []
@@ -95,7 +95,7 @@ def collect(lines):
                 or len(fields[2]) > 19 or not fields[3] or len(line) > MAX_RECORD or b"\0" in line):
             raise PreviewError("unexpected-output")
         _, code, length, name = fields
-        change = classify(code)
+        change = classify_change(code)
         summary["total"] += 1
         summary[change] += 1
         if change in ("newFiles", "updatedFiles"):
@@ -110,7 +110,7 @@ def collect(lines):
     return {"summary": summary, "entries": entries, "truncated": summary["total"] > LIMIT}
 
 
-def records(proc, cancelled):
+def stream_rsync_records(proc, cancelled):
     pending = b""
     diagnostic = bytearray()
     with selectors.DefaultSelector() as pipes:
@@ -146,8 +146,8 @@ def records(proc, cancelled):
         raise PreviewError("unexpected-output")
 
 
-def preview(request):
-    args = command(request)
+def run_preview(request):
+    args = build_preview_command(request)
     cancelled = False
 
     # Cockpit closes the channel with SIGTERM. Don't interrupt Popen before we own the child.
@@ -160,7 +160,7 @@ def preview(request):
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               env={"LC_ALL": "C"}, start_new_session=True) as proc:
             try:
-                result = collect(records(proc, lambda: cancelled))
+                result = summarize_changes(stream_rsync_records(proc, lambda: cancelled))
             finally:
                 if proc.returncode is None:
                     # A local rsync also forks a receiver and generator.
@@ -180,7 +180,7 @@ def preview(request):
 
 def main():
     try:
-        return preview(json.load(sys.stdin, object_pairs_hook=unique_fields))
+        return run_preview(json.load(sys.stdin, object_pairs_hook=reject_duplicate_fields))
     except (ValueError, RecursionError):
         return {"error": "invalid-request"}
     except PreviewError as exc:

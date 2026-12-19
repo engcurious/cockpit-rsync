@@ -72,11 +72,11 @@ class TestConnections(unittest.TestCase):
         for host in ("192.168.1.100", "backup.example.com", "localhost", "nas", "nas_alias", "backup-server",
                      "2001:db8::1", "::1"):
             with self.subTest(host=host):
-                connections.validate(dict(CONFIG, version=1, host=host))
+                connections.validate_profile(dict(CONFIG, version=1, host=host))
         for host in ("backup@nas", "nas:/folder", "ssh://host", "/home/user", "host:2222", "host with spaces",
                      "", "   ", "-nas", "nas\x00", "nas\n", "nas\\folder", "[::1]:2222"):
             with self.subTest(host=host), self.assertRaisesRegex(ValueError, "^invalid-profile$"):
-                connections.validate(dict(CONFIG, version=1, host=host))
+                connections.validate_profile(dict(CONFIG, version=1, host=host))
 
     def test_invalid_input_creates_nothing(self):
         invalid = [{k: v for k, v in CONFIG.items() if k != key} for key in CONFIG]
@@ -288,20 +288,20 @@ class TestConnections(unittest.TestCase):
         path = self.directory / (original["id"] + ".json")
         before = path.read_bytes()
         change = dict(CONFIG, host="changed")
-        with patch.object(connections, "exchange_profile", side_effect=OSError), self.assertRaises(OSError):
+        with patch.object(connections, "exchange_profile_files", side_effect=OSError), self.assertRaises(OSError):
             connections.update_connection(original, change)
         with patch.object(os, "fsync", side_effect=OSError), self.assertRaises(OSError):
             connections.update_connection(original, change)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(list(self.directory.iterdir()), [path])
 
-        exchange = connections.exchange_profile
+        exchange = connections.exchange_profile_files
 
         def disappear(*args):
             path.unlink()
             exchange(*args)
 
-        with patch.object(connections, "exchange_profile", disappear), self.assertRaises(FileNotFoundError):
+        with patch.object(connections, "exchange_profile_files", disappear), self.assertRaises(FileNotFoundError):
             connections.update_connection(original, change)
         self.assertEqual(list(self.directory.iterdir()), [])
 
