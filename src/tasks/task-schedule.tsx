@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+/// <reference lib="es2021.intl" />
 
 import React from 'react';
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Checkbox } from '@patternfly/react-core/dist/esm/components/Checkbox/index.js';
+import { Content } from '@patternfly/react-core/dist/esm/components/Content/index.js';
 import { Divider } from '@patternfly/react-core/dist/esm/components/Divider/index.js';
 import { FormGroup, FormSection } from '@patternfly/react-core/dist/esm/components/Form/index.js';
 import { FormSelect, FormSelectOption } from '@patternfly/react-core/dist/esm/components/FormSelect/index.js';
+import { List, ListItem } from '@patternfly/react-core/dist/esm/components/List/index.js';
 import { NumberInput } from '@patternfly/react-core/dist/esm/components/NumberInput/index.js';
 import { TimePicker } from '@patternfly/react-core/dist/esm/components/TimePicker/index.js';
 import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
@@ -16,6 +19,7 @@ import { MinusCircleIcon } from '@patternfly/react-icons/dist/esm/icons/minus-ci
 
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
+import { dateFormatLang } from 'timeformat';
 
 const _ = cockpit.gettext;
 
@@ -28,6 +32,44 @@ export interface ScheduleRule {
     time: string;
 }
 
+const weekdayLabels = () => ({
+    Mon: _("Monday"),
+    Tue: _("Tuesday"),
+    Wed: _("Wednesday"),
+    Thu: _("Thursday"),
+    Fri: _("Friday"),
+    Sat: _("Saturday"),
+    Sun: _("Sunday"),
+});
+
+const inRange = (value: number | "", min: number, max: number): value is number =>
+    value !== "" && Number.isInteger(value) && value >= min && value <= max;
+
+function describeSchedule({ frequency, minute, time, weekdays, day }: ScheduleRule) {
+    if (frequency === "hourly") {
+        if (!inRange(minute, 0, 59))
+            return;
+        if (minute === 0)
+            return _("Every hour, on the hour.");
+        return cockpit.format(cockpit.ngettext("Every hour, $0 minute past the hour.", "Every hour, $0 minutes past the hour.", minute), minute);
+    }
+
+    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time))
+        return;
+    const at = time.padStart(5, "0");
+    if (frequency === "daily")
+        return cockpit.format(_("Every day at $0."), at);
+    if (frequency === "monthly" && inRange(day, 1, 31))
+        return cockpit.format(_("On day $0 of every month at $1."), day, at);
+    if (frequency === "weekly" && weekdays.length) {
+        const days = Object.entries(weekdayLabels())
+                .filter(([code]) => weekdays.includes(code))
+                .map(([, label]) => label);
+        if (days.length === weekdays.length)
+            return cockpit.format(_("Every $0 at $1."), new Intl.ListFormat(dateFormatLang()).format(days), at);
+    }
+}
+
 const ScheduleFields = ({ rule, update, disabled }: {
     rule: ScheduleRule;
     update: (changes: Partial<ScheduleRule>) => void;
@@ -35,15 +77,7 @@ const ScheduleFields = ({ rule, update, disabled }: {
 }) => {
     const { frequency, minute, day, weekdays, time } = rule;
     const prefix = `task-schedule-${rule.id}`;
-    const weekdayLabels = {
-        Mon: _("Monday"),
-        Tue: _("Tuesday"),
-        Wed: _("Wednesday"),
-        Thu: _("Thursday"),
-        Fri: _("Friday"),
-        Sat: _("Saturday"),
-        Sun: _("Sunday"),
-    };
+    const labels = weekdayLabels();
     const noDays = weekdays.length === 0;
     const hourly = frequency === "hourly";
     const monthly = frequency === "monthly";
@@ -54,7 +88,7 @@ const ScheduleFields = ({ rule, update, disabled }: {
     const min = hourly ? 0 : 1;
     const max = hourly ? 59 : 31;
     const setValue = (next: number | "") => update(hourly ? { minute: next } : { day: next });
-    const invalid = value === "" || !Number.isInteger(value) || value < min || value > max;
+    const invalid = !inRange(value, min, max);
     const step = (delta: number) => setValue(value === "" ? min : Math.max(min, Math.min(max, Math.trunc(value) + delta)));
     const help = monthly && day !== "" && day >= 29 && _("Months without this day are skipped.");
 
@@ -85,12 +119,12 @@ const ScheduleFields = ({ rule, update, disabled }: {
                 aria-invalid={noDays} aria-describedby={noDays ? prefix + "-weekdays-helper" : undefined}
             >
                 <Flex flexWrap={{ default: "wrap" }} rowGap={{ default: "rowGapSm" }}>
-                    {Object.entries(weekdayLabels).map(([code, label]) => (
+                    {Object.entries(labels).map(([code, label]) => (
                         <Checkbox
                             key={code} id={`${prefix}-weekday-${code}`} label={label} isDisabled={disabled}
                             isChecked={weekdays.includes(code)}
                             onChange={(_, checked) => update({
-                                weekdays: Object.keys(weekdayLabels).filter(d => d === code ? checked : weekdays.includes(d)),
+                                weekdays: Object.keys(labels).filter(d => d === code ? checked : weekdays.includes(d)),
                             })}
                         />
                     ))}
@@ -139,8 +173,6 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
 
     return (
         <FormSection title={_("Schedule")} titleElement="h2">
-            {rules.length > 0 &&
-            <FormHelper fieldId="task-zone" helperText={_("Times use the server’s local time zone.")} />}
             {(rules.length ? rules : [undefined]).map((rule, index) => {
                 const prefix = `task-schedule-${rule?.id ?? 0}`;
                 const update = (changes: Partial<ScheduleRule>) =>
@@ -197,12 +229,29 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
                 <Button id="task-add-schedule" variant="link" isInline isDisabled={disabled} onClick={() => add("daily")}>
                     {_("Add schedule")}
                 </Button>
-                {rules.length > 0 &&
+            </FormGroup>
+            {rules.length > 0 &&
+            <FormGroup>
+                <Flex
+                    component="section" id="task-schedule-summary" aria-labelledby="task-summary-title"
+                    direction={{ default: "column" }} spaceItems={{ default: "spaceItemsXs" }}
+                >
+                    <Title headingLevel="h3" size="md" id="task-summary-title">{_("Schedule summary")}</Title>
+                    <Content component="p">{_("This task would synchronize files at the following times.")}</Content>
+                    <List aria-live="polite">
+                        {rules.map((rule, index) => (
+                            <ListItem key={rule.id}>
+                                {describeSchedule(rule) ?? cockpit.format(_("Schedule $0 is incomplete."), index + 1)}
+                            </ListItem>
+                        ))}
+                    </List>
+                    <FormHelper fieldId="task-zone" helperText={_("Times use the server’s local time zone.")} />
+                </Flex>
                 <FormHelper
                     fieldId="task-schedule-warning" variant="warning"
                     helperText={_("Scheduled tasks cannot be saved yet. Remove all schedules to save this task.")}
-                />}
-            </FormGroup>
+                />
+            </FormGroup>}
         </FormSection>
     );
 };
