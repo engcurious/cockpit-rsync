@@ -486,102 +486,336 @@ export async function listTasks(onVerified?: OnVerified): Promise<SaveTaskResult
     }
 }
 
-const activating = new Set<string>();
+const changingTimers = new Set<string>();
+type Timer = NonNullable<Awaited<ReturnType<typeof inspectTimer>>>;
 
-// First publication only. A failed call can leave a timer on disk or enabled.
-// null means the corresponding operation was attempted but its outcome is uncertain.
-export async function activateTimer(storage: TaskStorage, task: SavedTask, rules: readonly Schedule[]) {
-    const { id } = task;
-    checkId(id);
-    if (activating.has(id))
-        throw taskError("task-busy", "Timer activation already in progress");
-    activating.add(id);
-    const { bus } = storage;
-    const progress: {
-        step: string;
-        published: boolean | null;
-        enabled: boolean | null;
-        jobResult?: string | null;
-    } = { step: "preflight", published: false, enabled: false };
+export interface ScheduleRecovery {
+    id: string;
+    serviceTag: cockpit.FileTag;
+    tag: cockpit.FileTag;
+    rules: readonly Schedule[];
+    enabled: boolean;
+    active: boolean;
+}
+
+type ScheduleChange =
+    | { kind: "create"; rules: readonly Schedule[] }
+    | { kind: "replace"; tag: cockpit.FileTag; rules: readonly Schedule[]; recovery?: ScheduleRecovery }
+    | { kind: "remove"; tag: cockpit.FileTag };
+
+// A null outcome means a request was sent but its result is uncertain.
+export interface ScheduleProgress {
+    step: string;
+    published: boolean | null;
+    enabled: boolean | null;
+    jobResult?: string | null;
+    stopResult?: string | null;
+    cleaned?: boolean | null;
+    removed?: boolean | null;
+    recovery?: ScheduleRecovery;
+    observed?: Timer | null;
+    fileTag?: cockpit.FileTag | null;
+}
+
+function checkService({ unit }: Awaited<ReturnType<typeof readTask>>) {
+    requireNoJob(unit);
+    if (unit.ActiveState?.v !== "inactive")
+        throw taskError("task-busy", "Task is not inactive");
+}
+
+function checkActive(timer: Timer) {
+    if (timer.activeState !== "active" || (timer.subState !== "waiting" && timer.subState !== "running"))
+        throw taskError("unsupported-task", `Unexpected timer state: ${timer.activeState}/${timer.subState}`);
+    if (timer.subState === "waiting" && timer.nextElapseUSecRealtime === null)
+        throw taskError("unsupported-task", "Waiting timer has no valid next execution time");
+}
+
+async function checkLinks({ bus, directory, uid }: TaskStorage, name: string, enabled: boolean) {
+    // DisableUnitFiles can remove more than just the link created by EnableUnitFiles.
+    const link = `${directory}/timers.target.wants/${name}`;
+    const [links] = await bus.call(root, manager, "GetUnitFileLinks", [name, false]);
+    if (!Array.isArray(links) || (enabled ? links.length !== 1 || links[0] !== link : links.length !== 0))
+        throw taskError("unsupported-task", "Unexpected timer enablement links");
+    // Also check the path itself, including dangling symlinks after removal.
+    const info = await fsinfo(link, ["type", "target", "uid"], { follow: false }).catch(error => {
+        if (error?.problem === "not-found")
+            return null;
+        throw error;
+    });
+    if (enabled ? info?.type !== "lnk" || info.uid !== uid || info.target !== `${directory}/${name}` : info !== null)
+        throw taskError("change-conflict", "The timer enablement link changed");
+}
+
+async function loadedTimer(bus: cockpit.DBusClient, name: string) {
+    // LoadUnit would recreate exactly the unit whose absence we need to prove.
     try {
-        const service = `cockpit-rsync-${id}.service`;
-        const defer = storage.supportsDeferReactivation === true;
-        const config = timerConfiguration(service, rules, defer);
-        const { name } = config;
-        const content = serializeTask(task, task.created);
-        const checkService = ({ unit }: Awaited<ReturnType<typeof readTask>>) => {
-            requireNoJob(unit);
-            if (unit.ActiveState?.v !== "inactive")
-                throw taskError("task-busy", "Task is not inactive");
-        };
-        const original = await readInactive(storage, id, { content }, checkService);
-        await validateDirectories(original.task);
-        if (await inspectTimer(storage, id, "before"))
-            throw taskError("change-conflict", "Timer already exists");
+        const [object] = await bus.call(root, manager, "GetUnit", [name]);
+        if (typeof object !== "string" || !object.startsWith(root + "/unit/"))
+            throw taskError("unsupported-task", "Invalid systemd timer path");
+        return object;
+    } catch (error) {
+        if (error && typeof error === "object" && "name" in error && error.name === systemd + ".NoSuchUnit")
+            return null;
+        throw error;
+    }
+}
 
-        progress.step = "create";
-        progress.published = null;
-        let written = await createTimer(storage, id, parseTimer(service, config).rules, defer);
-        progress.published = true;
+async function cleanHistory(bus: cockpit.DBusClient, name: string, progress: ScheduleProgress) {
+    progress.step = "clean";
+    progress.cleaned = null;
+    await bus.call(root, manager, "CleanUnit", [name, ["state"]]);
+    progress.cleaned = true;
+}
 
-        const verify = async (enabled: boolean, active = false) => {
-            const timer = await inspectTimer(storage, id, active ? "after" : "before");
-            if (!timer || timer.tag !== written.tag || timer.deferReactivation !== written.deferReactivation)
-                throw taskError("change-conflict", "Timer changed during activation");
-            if (timer.unitFileState !== (enabled ? "enabled" : "disabled") || (active && timer.activeState !== "active"))
-                throw taskError("unsupported-task", "Unexpected timer enablement or activation state");
-            if (active && timer.subState !== "waiting" && timer.subState !== "running")
-                throw taskError("unsupported-task", `Unexpected active timer substate: ${timer.subState}`);
-            if (active && timer.subState === "waiting" && timer.nextElapseUSecRealtime === null)
-                throw taskError("unsupported-task", "Waiting timer has no valid next execution time");
-            return timer;
-        };
+async function stopAndUnload(storage: TaskStorage, id: string, current: Timer, verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
+    const { bus } = storage;
+    const service = `cockpit-rsync-${id}.service`;
+    const name = timerName(service);
+    if (current.activeState === "active") {
+        progress.step = "stop";
+        await subscribeManager(bus);
+        progress.stopResult = null;
+        progress.stopResult = await unitJob(bus, name, "StopUnit");
+        if (progress.stopResult !== "done")
+            throw new Error(`Timer stop job ${progress.stopResult}`);
+        progress.step = "verify-stopped";
+        const stopped = await inspectTimer(storage, id, "after");
+        if (stopped?.tag !== current.tag || stopped.unitFileState !== current.unitFileState ||
+            stopped.activeState !== "inactive" || stopped.subState !== "dead")
+            throw taskError("change-conflict", "Cannot confirm the original timer stopped");
+        await verifyService();
+    }
 
-        progress.step = "verify-created";
+    await cleanHistory(bus, name, progress);
+    if (current.unitFileState === "enabled") {
+        progress.step = "disable";
+        await checkLinks(storage, name, true);
+        if (!await readTimer(storage, service, { tag: current.tag }))
+            throw taskError("change-conflict", "Timer disappeared before disablement");
+        progress.enabled = null;
+        await bus.call(root, manager, "DisableUnitFiles", [[name], false]);
+    }
+    progress.step = "verify-disabled";
+    await bus.call(root, manager, "Reload", []);
+    const [state] = await bus.call(root, manager, "GetUnitFileState", [name]);
+    if (state !== "disabled")
+        throw taskError("change-conflict", "Timer is not disabled");
+    await checkLinks(storage, name, false);
+    progress.enabled = false;
+    await verifyService();
+    progress.step = "verify-unloaded";
+    if (await loadedTimer(bus, name))
+        throw taskError("task-busy", "Timer is still loaded. Cannot rule out retained trigger history");
+}
+
+async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, written: Awaited<ReturnType<typeof createTimer>>,
+    verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
+    const { bus, directory } = storage;
+    const { id, enabled: enable, active: start } = intent;
+    const name = timerName(`cockpit-rsync-${id}.service`);
+    const verify = async (enabled: boolean, active = false) => {
+        const timer = await inspectTimer(storage, id, active ? "after" : "before");
+        if (!timer || timer.tag !== written.tag || timer.deferReactivation !== written.deferReactivation)
+            throw taskError("change-conflict", "Timer changed during activation");
+        if (timer.unitFileState !== (enabled ? "enabled" : "disabled"))
+            throw taskError("unsupported-task", "Unexpected timer enablement state");
+        if (active)
+            checkActive(timer);
+        return timer;
+    };
+
+    if (progress.published)
         await bus.call(root, manager, "Reload", []);
-        const initial = await verify(false);
-        if (initial.supportsDeferReactivation && !initial.deferReactivation) {
-            progress.step = "upgrade";
-            written = await updateTimer(storage, id, initial.tag, initial.rules, true);
-            await bus.call(root, manager, "Reload", []);
-            await verify(false);
-        }
-
-        // Clear only this new timer's stale persistent stamp while still disabled.
-        progress.step = "clean";
-        await bus.call(root, manager, "CleanUnit", [name, ["state"]]);
+    let fresh = await verify(false);
+    if (fresh.supportsDeferReactivation && !fresh.deferReactivation) {
+        progress.step = "upgrade";
+        written = await updateTimer(storage, id, fresh.tag, fresh.rules, true);
+        intent.tag = written.tag;
+        await bus.call(root, manager, "Reload", []);
+        fresh = await verify(false);
+    }
+    if (!enable)
+        return fresh;
+    if (!progress.cleaned)
+        await cleanHistory(bus, name, progress);
+    if (start && progress.stopResult !== "done") {
         progress.step = "subscribe";
         await subscribeManager(bus);
-        progress.step = "enable";
-        progress.enabled = null;
-        const [install, changes] = await bus.call(root, manager, "EnableUnitFiles", [[name], false, false]);
-        if (install !== true || !Array.isArray(changes) || !changes.some(change =>
-            Array.isArray(change) && change[0] === "symlink" && change[1] === `${storage.directory}/timers.target.wants/${name}` &&
-            change[2] === `${storage.directory}/${name}`))
-            throw taskError("change-conflict", "Could not confirm creation of the timer enablement link");
-        progress.enabled = true;
-        progress.step = "verify-enabled";
-        await bus.call(root, manager, "Reload", []);
-        await readInactive(storage, id, { content, tag: original.tag }, checkService);
-        await verify(true);
+    }
+    progress.step = "enable";
+    progress.enabled = null;
+    const [install, changes] = await bus.call(root, manager, "EnableUnitFiles", [[name], false, false]);
+    if (install !== true || !Array.isArray(changes) || !changes.some(change =>
+        Array.isArray(change) && change[0] === "symlink" && change[1] === `${directory}/timers.target.wants/${name}` &&
+        change[2] === `${directory}/${name}`))
+        throw taskError("change-conflict", "Could not confirm creation of the timer enablement link");
+    progress.enabled = true;
+    progress.step = "verify-enabled";
+    await bus.call(root, manager, "Reload", []);
+    await verifyService();
+    const ready = await verify(true);
+    if (!start)
+        return ready;
 
-        progress.step = "start";
-        progress.jobResult = null;
-        progress.jobResult = await unitJob(bus, name, "StartUnit");
-        if (progress.jobResult !== "done")
-            throw new Error(`Timer start job ${progress.jobResult}`);
-        progress.step = "verify-active";
-        return await verify(true, true);
+    progress.step = "start";
+    progress.jobResult = null;
+    progress.jobResult = await unitJob(bus, name, "StartUnit");
+    if (progress.jobResult !== "done")
+        throw new Error(`Timer start job ${progress.jobResult}`);
+    progress.step = "verify-active";
+    return await verify(true, true);
+}
+
+function changeSchedule(storage: TaskStorage, task: SavedTask, change: Extract<ScheduleChange, { kind: "remove" }>): Promise<null>;
+function changeSchedule(storage: TaskStorage, task: SavedTask, change: Exclude<ScheduleChange, { kind: "remove" }>): Promise<Timer>;
+async function changeSchedule(storage: TaskStorage, task: SavedTask, change: ScheduleChange) {
+    const { id } = task;
+    checkId(id);
+    if (change.kind !== "create")
+        checkTag(change.tag);
+    if (changingTimers.has(id))
+        throw taskError("task-busy", "Timer change already in progress");
+    changingTimers.add(id);
+    const { bus, directory } = storage;
+    const progress: ScheduleProgress = { step: "preflight", published: false, enabled: change.kind === "create" ? false : null };
+    try {
+        const service = `cockpit-rsync-${id}.service`;
+        const name = timerName(service);
+        const defer = storage.supportsDeferReactivation === true;
+        const config = change.kind === "remove" ? null : timerConfiguration(service, change.rules, defer);
+        const rules = config ? parseTimer(service, config).rules : [];
+        const content = serializeTask(task, task.created);
+        const original = await readInactive(storage, id, { content }, checkService);
+        const verifyService = () => readInactive(storage, id, { content, tag: original.tag }, checkService);
+        if (config)
+            await validateDirectories(original.task);
+
+        const recovery = change.kind === "replace" && change.recovery;
+        if (recovery) {
+            if (recovery.id !== id || recovery.serviceTag !== original.tag || (await loadTimer(storage, id))?.tag !== recovery.tag)
+                throw taskError("change-conflict", "Task or timer changed since the failed operation");
+            // A previous write may have succeeded while its reload failed.
+            const object = await loadedTimer(bus, name);
+            if (object) {
+                const unit = await unitProperties(bus, object, "Unit");
+                requireNoJob(unit);
+                const missing = unit.LoadState?.v === "not-found";
+                if (missing || unit.NeedDaemonReload?.v === true) {
+                    const overrides = unit.DropInPaths?.v;
+                    if (unit.Id?.v !== name || unit.ActiveState?.v !== "inactive" || unit.SubState?.v !== "dead" ||
+                        unit.FragmentPath?.v !== (missing ? "" : `${directory}/${name}`) || !Array.isArray(overrides) || overrides.length)
+                        throw taskError("unsupported-task", "Cannot safely reload a changed timer");
+                    progress.step = "recover-reload";
+                    progress.recovery = recovery;
+                    await bus.call(root, manager, "Reload", []);
+                }
+            }
+        }
+
+        const current = await inspectTimer(storage, id, change.kind === "create" ? "before" : "after");
+        let enable = true;
+        let start = true;
+        let written: Awaited<ReturnType<typeof createTimer>>;
+        if (change.kind === "create") {
+            if (current)
+                throw taskError("change-conflict", "Timer already exists");
+            progress.step = "create";
+            progress.published = null;
+            written = await createTimer(storage, id, rules, defer);
+            progress.published = true;
+        } else {
+            if (!current) {
+                if (change.kind !== "remove")
+                    throw taskError("not-found", "Missing timer");
+                await checkLinks(storage, name, false);
+                return null;
+            }
+            if (current.tag !== change.tag)
+                throw taskError("change-conflict", "Timer changed since it was opened");
+            const enabled = current.unitFileState === "enabled";
+            const active = current.activeState === "active";
+            if ((!enabled && current.unitFileState !== "disabled") ||
+                (!active && (current.activeState !== "inactive" || current.subState !== "dead")))
+                throw taskError("unsupported-task", "Unexpected timer state");
+            await checkLinks(storage, name, enabled);
+            progress.enabled = enabled;
+            enable = recovery ? recovery.enabled : enabled;
+            start = enable && (recovery ? recovery.active : active);
+            const unchanged = config && current.deferReactivation === current.supportsDeferReactivation &&
+                timerConfiguration(service, current.rules, defer).content === config.content;
+            if (unchanged && (!recovery || (active === start && enabled === enable))) {
+                if (active)
+                    checkActive(current);
+                return current;
+            }
+            if (config)
+                progress.recovery = { id, tag: current.tag, serviceTag: original.tag, rules, enabled: enable, active: start };
+
+            await stopAndUnload(storage, id, current, verifyService, progress);
+
+            if (change.kind === "remove") {
+                progress.step = "remove";
+                progress.removed = null;
+                await removeTimer(storage, id, change.tag);
+                progress.removed = true;
+                progress.step = "verify-removed";
+                await bus.call(root, manager, "Reload", []);
+                if (await inspectTimer(storage, id, "after"))
+                    throw taskError("change-conflict", "Timer still exists after removal");
+                await checkLinks(storage, name, false);
+                return null;
+            }
+            progress.step = "replace";
+            if (unchanged) {
+                written = current;
+            } else {
+                progress.published = null;
+                written = await updateTimer(storage, id, change.tag, rules, current.supportsDeferReactivation);
+                progress.published = true;
+            }
+        }
+
+        progress.recovery = { id, tag: written.tag, serviceTag: original.tag, rules, enabled: enable, active: start };
+        progress.step = change.kind === "create" ? "verify-created" : "verify-replaced";
+        return await finishSchedule(storage, progress.recovery, written, verifyService, progress);
     } catch (error) {
         const failure = error instanceof Error ? error : Object.assign(new Error(errorMessage(error)), error);
-        if (progress.step === "create" && "problem" in failure) {
-            if (failure.problem === "timer-unverified")
-                progress.published = true;
-            else if (failure.problem === "change-conflict" || failure.problem === "access-denied")
-                progress.published = false;
+        if ("problem" in failure && failure.problem === "timer-unverified")
+            progress.published = true;
+        else if ("problem" in failure && (failure.problem === "change-conflict" || failure.problem === "access-denied") && progress.published === null)
+            progress.published = false;
+        if (progress.step !== "preflight") {
+            try {
+                progress.observed = await inspectTimer(storage, id);
+                progress.fileTag = progress.observed?.tag ?? null;
+            } catch {
+                // A manager failure can leave a verified file without a verified unit.
+                const file = await loadTimer(storage, id).catch(() => undefined);
+                if (file !== undefined)
+                    progress.fileTag = file?.tag ?? null;
+            }
+            if (progress.recovery && progress.fileTag !== progress.recovery.tag)
+                delete progress.recovery;
         }
         throw Object.assign(failure, { progress });
     } finally {
-        activating.delete(id);
+        changingTimers.delete(id);
     }
+}
+
+export function activateTimer(storage: TaskStorage, task: SavedTask, rules: readonly Schedule[]) {
+    return changeSchedule(storage, task, { kind: "create", rules });
+}
+
+export function replaceSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag, rules: readonly Schedule[]) {
+    return changeSchedule(storage, task, { kind: "replace", tag, rules });
+}
+
+export function removeSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag) {
+    return changeSchedule(storage, task, { kind: "remove", tag });
+}
+
+// Explicit caller action only. Recheck both tags and the requested schedule before restoring intent.
+export function recoverSchedule(storage: TaskStorage, task: SavedTask, recovery: ScheduleRecovery) {
+    return changeSchedule(storage, task, { kind: "replace", tag: recovery.tag, rules: recovery.rules, recovery });
 }

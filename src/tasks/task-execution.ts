@@ -53,7 +53,8 @@ export function subscribeManager(bus: cockpit.DBusClient) {
     });
 }
 
-export function unitJob(bus: cockpit.DBusClient, name: string, method: "StartUnit" | "StopUnit", pendingJobs?: Set<() => void>) {
+export function unitJob(bus: cockpit.DBusClient, name: string, method: "StartUnit" | "StopUnit",
+    mode: "fail" | "replace" = "fail", pendingJobs?: Set<() => void>) {
     let cleanup: () => void;
     return new Promise<string>((resolve, reject) => {
         let path: string | undefined;
@@ -73,8 +74,8 @@ export function unitJob(bus: cockpit.DBusClient, name: string, method: "StartUni
             pendingJobs.add(cancel);
         else
             bus.addEventListener("close", cancel);
-        // A standalone start has no monitor to close if the job signal is lost.
-        const timeout = pendingJobs ? undefined : setTimeout(() => reject(new Error("Timer start job timed out")), 30000);
+        // A standalone job has no monitor to close if the job signal is lost.
+        const timeout = pendingJobs ? undefined : setTimeout(() => reject(new Error("Timer job timed out")), 30000);
         cleanup = () => {
             clearTimeout(timeout);
             if (pendingJobs)
@@ -83,7 +84,7 @@ export function unitJob(bus: cockpit.DBusClient, name: string, method: "StartUni
                 bus.removeEventListener("close", cancel);
             subscription.remove();
         };
-        bus.call(root, manager, method, [name, method === "StopUnit" ? "replace" : "fail"]).then(([object]) => {
+        bus.call(root, manager, method, [name, mode]).then(([object]) => {
             if (typeof object !== "string" || !object)
                 throw new Error("Missing systemd job path");
             path = object;
@@ -238,7 +239,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
                 await verify(bus);
                 if (!available())
                     throw new Error("Task is not available");
-                const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StartUnit", pendingJobs);
+                const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StartUnit", "fail", pendingJobs);
                 if (result !== "done" && !(result === "canceled" && path && units.get(path)?.stop))
                     throw new Error(`Start job ${result}`);
             } finally {
@@ -254,7 +255,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             unit.stop = stop;
             notify(unit);
             try {
-                const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StopUnit", pendingJobs);
+                const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StopUnit", "replace", pendingJobs);
                 if (result !== "done")
                     throw new Error(`Stop job ${result}`);
                 stop.done = true;
