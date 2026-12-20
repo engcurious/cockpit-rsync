@@ -762,6 +762,8 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
                 throw taskError("unsupported-task", "Unexpected timer state");
             if (recovery && !matchesRecovery(current, recovery))
                 throw taskError("change-conflict", "Timer state changed. Review the schedule before trying again");
+            if (change.kind === "replace" && !enabled && active)
+                throw taskError("unsupported-task", "Cannot replace a disabled timer while it is active");
             await checkLinks(storage, name, enabled);
             progress.enabled = enabled;
             const state = !enabled ? "disabled" : active ? "active" : "enabled";

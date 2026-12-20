@@ -1090,6 +1090,40 @@ QUnit.module("task storage", hooks => {
             });
         }
 
+        for (const schedules of [rules, replacement]) {
+            QUnit.test(`reject ${schedules === rules ? "unchanged" : "changed"} schedule for a disabled but active timer`, async assert => {
+                const tag = existing(false, true);
+                await assert.rejects(replace(tag, schedules), hasProblem("unsupported-task"));
+                assert.deepEqual(operations, []);
+                assert.strictEqual(tags.get(path), tag);
+                assert.true(state.stamp);
+                assert.true(state.active);
+                assert.false(state.enabled);
+            });
+        }
+
+        QUnit.test("recovery expecting a disabled timer refuses an externally started timer", async assert => {
+            state.fail = "CleanUnit";
+            const { progress } = await activate().catch(error => error);
+            state.fail = undefined;
+            state.active = true;
+            operations.length = 0;
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("change-conflict"));
+            assert.deepEqual(operations, []);
+            assert.strictEqual(tags.get(path), progress.fileTag);
+            assert.true(state.active);
+            assert.false(state.enabled);
+        });
+
+        QUnit.test("explicit removal stops a disabled but active timer without changing enablement", async assert => {
+            const tag = existing(false, true);
+            assert.strictEqual(await remove(tag), null);
+            assert.deepEqual(operations, ["Subscribe", "StopUnit", "CleanUnit", "Reload", "Reload"]);
+            assert.false(state.active);
+            assert.false(state.stamp);
+            assert.false(files.has(path));
+        });
+
         QUnit.test("preflight rejects conflicts and unverified schedules without stopping", async assert => {
             const tag = existing();
             await assert.rejects(replace(tag, []), hasProblem("invalid-task"));
