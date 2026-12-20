@@ -456,7 +456,8 @@ class TestApplication(testlib.MachineCase):
                   f"chown admin {directory}/{legacy} {directory}/{invalid}")
         self.login_and_go("/rsync", superuser=False)
         b.wait_count("#app table tbody tr", 2)
-        b.wait_count('#app table [aria-label="Not available"]', 6)
+        for column in ("Source", "Destination", "Created", "Status"):
+            b.wait_count(f'#app table td[data-label="{column}"] [aria-label="Not available"]', 2)
         b.wait_not_present('#app table td button, #app .pf-v6-c-alert')
         self.assertNotIn("No tasks", b.text("#app"))
         for title, file, key, reason in (("Unsupported configuration", legacy, "Enter", "format 1"),

@@ -17,7 +17,9 @@ async function fixture(error) {
             signals.set(member, callback);
             return { remove: () => signals.delete(member) };
         },
-        async call() {
+        async call(object, iface, method, args) {
+            if (method === "GetAll")
+                return bus.read(object, iface, args);
             if (error)
                 throw Object.assign(new Error(), { name: error });
         },
@@ -28,14 +30,97 @@ async function fixture(error) {
     const monitor = monitorTasks(bus, (id, value) => { states[id] = value });
     await monitor.ready;
     return {
-        states, signals, monitor, bus,
+        states,
+        signals,
+        monitor,
+        bus,
         verify: (id, unit = idle, service = { Result: { v: "success" } }) =>
             monitor.verified({ task: { id }, object: path(id), unit, service }),
-        change: (id, props) => signals.get("PropertiesChanged")(path(id), "", "",
-            [systemd + (props.ActiveState ? ".Unit" : ".Service"), props]),
+        change: (id, props, invalidated = [], iface = props.ActiveState ? "Unit" : "Service") =>
+            signals.get("PropertiesChanged")(path(id), "", "", [systemd + "." + iface, props, invalidated]),
         unload: id => signals.get("UnitRemoved")("", "", "", [id, path(id)]),
     };
 }
+
+QUnit.test("only relevant invalidations refresh the affected interface", async assert => {
+    const { states, verify, change, bus } = await fixture();
+    verify("a", running);
+    bus.read = (object, iface, args) => {
+        assert.deepEqual([object, iface, args], [path("a"), "org.freedesktop.DBus.Properties", [systemd + ".Unit"]]);
+        assert.step("read");
+        return [idle];
+    };
+    await change("a", {}, ["Description"], "Unit");
+    assert.verifySteps([]);
+    const pending = change("a", {}, ["ActiveState", "SubState"], "Unit");
+    assert.equal(states.a, "unknown");
+    await pending;
+    assert.verifySteps(["read"]);
+    assert.equal(states.a, "idle");
+    verify("b", idle, success);
+    bus.read = () => { throw new Error("unit unavailable") };
+    await change("b", {}, ["ExecMainStatus"]);
+    assert.equal(states.b, "unknown");
+    change("b", { ExecMainStatus: { v: 1 } });
+    assert.equal(states.b, "idle");
+});
+
+QUnit.test("partial discovery signals supplement only the same execution", async assert => {
+    const { states, change, verify, unload } = await fixture();
+    change("a", idle);
+    verify("a", idle, success);
+    assert.equal(states.a, "completed");
+    change("a", running);
+    change("a", { ExecMainCode: { v: 1 } });
+    change("a", idle);
+    assert.equal(states.a, "idle", "previous exit status cannot complete a new run");
+    change("b", running);
+    change("b", idle);
+    verify("b", idle, success);
+    assert.equal(states.b, "idle", "late snapshot cannot restore the prior run");
+    change("c", { ExecMainStatus: { v: 20 } });
+    verify("c", idle, success);
+    assert.equal(states.c, "idle", "newer exit status takes precedence");
+    change("d", idle);
+    unload("d");
+    change("d", idle);
+    verify("d", idle, success);
+    assert.equal(states.d, "idle", "an unloaded unit's snapshot cannot complete its replacement");
+});
+
+QUnit.test("late refresh cannot undo newer events, unloading or cleanup", async assert => {
+    const { states, verify, change, unload, bus, monitor } = await fixture();
+    for (const id of ["newer", "unloaded", "closed"]) {
+        verify(id, running);
+        const { promise, resolve } = Promise.withResolvers();
+        bus.read = () => promise;
+        const pending = change(id, {}, ["ActiveState"], "Unit");
+        assert.equal(states[id], "unknown");
+        if (id === "newer")
+            change(id, { ActiveState: { v: "failed" } });
+        else if (id === "unloaded")
+            unload(id);
+        else
+            monitor.close();
+        resolve([idle]);
+        await pending;
+    }
+    assert.deepEqual(states, { newer: "failed", unloaded: "unknown", closed: "unknown" });
+});
+
+QUnit.test("overlapping refreshes fill only properties that are still missing", async assert => {
+    const { states, verify, change, bus } = await fixture();
+    verify("a", idle, success);
+    const unit = Promise.withResolvers();
+    bus.read = () => unit.promise;
+    const pending = change("a", {}, ["ActiveState", "SubState"], "Unit");
+    bus.read = () => [success];
+    await change("a", {}, ["ExecMainStatus"]);
+    change("a", { ActiveState: { v: "inactive" } });
+    unit.resolve([{ ...idle, ActiveState: { v: "failed" } }]);
+    await pending;
+    assert.equal(states.a, "completed");
+});
 
 QUnit.test("independent oneshots, completion before unload and a new run", async assert => {
     const { states, verify, change, unload } = await fixture(systemd + ".AlreadySubscribed");

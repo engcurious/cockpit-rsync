@@ -5,7 +5,12 @@ import type cockpit from "cockpit";
 export const systemd = "org.freedesktop.systemd1";
 const root = "/org/freedesktop/systemd1";
 const manager = systemd + ".Manager";
-type Properties = Record<string, cockpit.Variant>;
+const properties = "org.freedesktop.DBus.Properties";
+const unitKeys = ["ActiveState", "SubState"];
+const serviceKeys = ["Result", "ExecMainCode", "ExecMainStatus"];
+const keys = [...unitKeys, ...serviceKeys];
+// A pending read has a null value; explicit undefined blocks reuse across runs.
+type Properties = Record<string, cockpit.Variant | { v: null } | undefined>;
 export type Status = "idle" | "running" | "stopping" | "completed" | "failed" | "unknown";
 
 function status(props: Properties): Status {
@@ -17,6 +22,8 @@ function status(props: Properties): Status {
     case "failed":
         return "failed";
     case "inactive":
+        if (keys.some(key => props[key]?.v === null))
+            return "unknown";
         // A freshly loaded oneshot also reports success, but has no CLD_EXITED.
         if (props.SubState?.v === "dead" && props.Result?.v === "success" &&
             props.ExecMainCode?.v === 1 && props.ExecMainStatus?.v === 0)
@@ -31,32 +38,65 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
     const units = new Map<string, { id?: string; props: Properties | null; value: Status }>();
     let active = true;
 
-    function merge(...sources: Properties[]) {
+    function merge(...sources: (Properties | null)[]) {
         const props: Properties = {};
         for (const source of sources) {
-            for (const key of ["ActiveState", "SubState", "Result", "ExecMainCode", "ExecMainStatus"]) {
-                if (source[key])
-                    props[key] = source[key];
+            for (const key of keys) {
+                if (source === null || key in source)
+                    props[key] = source?.[key];
             }
         }
         return props;
     }
 
-    const changes = bus.subscribe({
-        path_namespace: root + "/unit", interface: "org.freedesktop.DBus.Properties", member: "PropertiesChanged",
-    }, (path, _iface, _signal, [iface, changed]) => {
-        if (!active || !path.startsWith(root + "/unit/cockpit_2drsync_2d") ||
-            (iface !== systemd + ".Unit" && iface !== systemd + ".Service"))
-            return;
+    function publish(path: string, props: Properties) {
         const previous = units.get(path);
-        const fields = changed as Properties;
-        const props = merge(previous?.props ?? {}, fields);
-        if (fields.ActiveState?.v === "activating" && previous?.value !== "running")
-            delete props.ExecMainCode;
+        if (props.ActiveState?.v === "activating" && previous?.value !== "running") {
+            for (const key of serviceKeys)
+                props[key] = undefined;
+        }
         const value = status(props);
         units.set(path, { ...previous, props, value });
         if (previous?.id && previous.value !== value)
             update(previous.id, value);
+    }
+
+    const changes = bus.subscribe({
+        path_namespace: root + "/unit", interface: properties, member: "PropertiesChanged",
+    }, async (path, _iface, _signal, [iface, changed, invalidated]) => {
+        if (!active || !path.startsWith(root + "/unit/cockpit_2drsync_2d") ||
+            (iface !== systemd + ".Unit" && iface !== systemd + ".Service"))
+            return;
+        const fields = changed as Properties;
+        const relevant = iface === systemd + ".Unit" ? unitKeys : serviceKeys;
+        const missing = relevant.filter(key => Array.isArray(invalidated) && invalidated.includes(key) && !(key in fields));
+        if (!missing.length && !relevant.some(key => key in fields))
+            return;
+        const previous = units.get(path);
+        const props = merge(previous ? previous.props : {}, fields);
+        const pending = { v: null };
+        for (const key of missing)
+            props[key] = pending;
+        publish(path, props);
+        if (!missing.length)
+            return;
+        let fresh: unknown;
+        try {
+            [fresh] = await bus.call(path, properties, "GetAll", [iface]);
+        } catch (error) {
+            if (active && units.get(path)?.props)
+                console.warn("Could not refresh systemd task status", error);
+            return;
+        }
+        // Only fill gaps still owned by this read, even if another interface changed.
+        const current = units.get(path)?.props;
+        if (!active || !current || !fresh || !missing.some(key => current[key] === pending))
+            return;
+        for (const key of missing) {
+            if (current[key] === pending)
+                current[key] = (fresh as Properties)[key] ?? pending;
+        }
+        publish(path, current);
     });
     const removed = bus.subscribe({ path: root, interface: manager, member: "UnitRemoved" }, (_p, _i, _s, [, path]) => {
         const unit = typeof path === "string" && units.get(path);
@@ -93,7 +133,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
                 return;
             // Signals can arrive while discovery is still verifying the service.
             let current = units.get(object);
-            if (!current || (current.props && !current.props.ActiveState)) {
+            if (current?.props !== null) {
                 const props = merge(unit, service, current?.props ?? {});
                 current = { props, value: status(props) };
                 units.set(object, current);
