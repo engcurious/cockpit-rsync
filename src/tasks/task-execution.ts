@@ -115,14 +115,18 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         const value = status(props);
         if (previous?.stop && value === "stopping")
             previous.stop.observed = true;
-        // A stop job may succeed as a no-op after the process already exited.
-        if (previous?.stop && (value === "completed" || (value === "failed" && !previous.stop.observed)))
+        // A successful stop job doesn't explain an rsync error other than interruption (20).
+        const exit = props.ExecMainStatus?.v;
+        const transferError = props.Result?.v === "exit-code" && typeof exit === "number" && exit > 0 && exit !== 20;
+        const clearStop = previous?.stop && (value === "completed" ||
+            (value === "failed" && (!previous.stop.observed || transferError)));
+        if (clearStop)
             delete previous.stop;
         // An invalidated ActiveState hides the status but does not end the run.
         const running = props.ActiveState?.v === null ? previous?.running ?? false : value === "running";
         const unit = { ...previous, props, value, running };
         units.set(path, unit);
-        if (previous?.value !== value)
+        if (previous?.value !== value || clearStop)
             notify(unit);
     }
 

@@ -116,6 +116,28 @@ QUnit.test("simultaneous starts, duplicate suppression and intentional stop", as
     assert.equal(jobs.size, 0);
 });
 
+QUnit.test("a successful stop job cannot mask an rsync transfer error", async assert => {
+    const { verify, monitor, bus, change, finish, states } = await fixture();
+    const failure = { Result: { v: "exit-code" }, ExecMainCode: { v: 1 }, ExecMainStatus: { v: 23 } };
+    for (const id of ["before", "after", "service-last"]) {
+        verify(id, running);
+        bus.request = () => ["/stop"];
+        const stop = monitor.stop(id);
+        change(id, { ActiveState: { v: "deactivating" } });
+        if (id === "before")
+            change(id, failure);
+        if (id !== "after")
+            change(id, { ActiveState: { v: "failed" } });
+        finish(id, "/stop", "done");
+        await stop;
+        if (id !== "before")
+            change(id, failure);
+        if (id === "after")
+            change(id, { ActiveState: { v: "failed" } });
+        assert.equal(states[id], "failed", id);
+    }
+});
+
 QUnit.test("a no-op stop cannot mask an independent completion or failure", async assert => {
     const { verify, monitor, bus, change, finish, states } = await fixture();
     for (const id of ["completed", "failed"]) {
