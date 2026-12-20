@@ -11,6 +11,7 @@ import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 
 import cockpit from 'cockpit';
+import { WithDialogs } from 'dialogs';
 import { usePageLocation } from 'hooks';
 
 import { ConnectionFormPage } from './connections/connection-form.jsx';
@@ -76,7 +77,7 @@ const Overview = ({ activeTab, result, taskResult }: {
                     aria-label={_("rsync")}
                 >
                     <Tab eventKey="tasks" title={<TabTitleText>{_("Tasks")}</TabTitleText>} className="pf-m-fill">
-                        {activeTab === "tasks" && <Tasks result={taskResult} />}
+                        {activeTab === "tasks" && <WithDialogs><Tasks result={taskResult} /></WithDialogs>}
                     </Tab>
                     <Tab eventKey="connections" title={<TabTitleText>{_("Connections")}</TabTitleText>} className="pf-m-fill">
                         {activeTab === "connections" && <Connections result={result} />}

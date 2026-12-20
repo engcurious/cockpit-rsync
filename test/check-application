@@ -431,6 +431,51 @@ class TestApplication(testlib.MachineCase):
         self.assertEqual(feedback.count("Could not verify task "), 1)
         self.assertIn(f"Could not verify task {identifier}.", feedback)
 
+    def testSavedTaskPreview(self):
+        b = self.browser
+        m = self.machine
+        self.restore_dir("/home/admin/.config")
+        root = m.execute("mktemp -d").strip()
+        self.addCleanup(m.execute, f"rm -r {root}")
+        m.execute(f"chmod 755 {root}; mkdir {root}/first {root}/second {root}/dest; touch {root}/first/example")
+        self.login_and_go("/rsync", superuser=False)
+        for name in ("Both", "Second"):
+            b.click("#app button:contains('Create task')")
+            b.set_input_text("#task-name", name)
+            b.set_input_text("#task-source-0", f"{root}/second")
+            if name == "Both":
+                b.click("#app form button:contains('Add source')")
+                b.set_input_text("#task-source-1", f"{root}/first/")
+                for option in ("times", "permissions", "links"):
+                    b.click(f"#task-{option}")
+            b.set_input_text("#task-destination", f"{root}/dest/")
+            b.click("#app form button[type=submit]")
+            b.wait_in_text("#app", f"Task {name} saved.")
+
+        dialog = "[role=dialog]"
+        items = '[role="menu"] [role="menuitem"]'
+
+        def preview(name):
+            b.click(f'#app table[aria-label="Tasks"] td:last-child button[aria-label="Actions for {name}"]')
+            b.wait_count(items, 1)
+            b.wait_text(items, "Preview changes")
+            b.click(items)
+            b.wait_visible(dialog)
+
+        for name, args in (("Both", f"--perms --links -- {root}/second {root}/first/"),
+                           ("Second", f"--times -- {root}/second")):
+            preview(name)
+            b.click(f"{dialog} button:contains('Rsync command')")
+            b.wait_in_text(f"{dialog} code:contains('--dry-run')", f"--recursive {args} {root}/dest/")
+            b.click(f"{dialog} button:contains('Close')")
+            b.wait_not_present(dialog)
+            b.wait_visible(f'#app button[aria-label="Actions for {name}"]:focus')
+            b.wait_count('#app table[aria-label="Tasks"] tbody tr', 2)
+        self.assertEqual(m.execute(f"ls -A {root}/dest"), "")
+        m.execute(f"rmdir {root}/second")
+        preview("Second")
+        b.wait_in_text(dialog, "Cannot access the directory.")
+
     def testTaskDiscoveryFailure(self):
         b = self.browser
         self.login_and_go("/rsync#/connections", superuser=False)
