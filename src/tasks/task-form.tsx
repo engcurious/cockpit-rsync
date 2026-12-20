@@ -26,7 +26,7 @@ import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
 import { Preview } from '../rsync/preview.js';
 import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
-import { TaskSchedule } from './task-schedule.jsx';
+import { TaskSchedule, type ScheduleRule } from './task-schedule.jsx';
 import { createTask, loadTask, updateTask, type SaveTaskResult } from './task-storage.js';
 import { isValidTaskName, isValidTaskPath } from './tasks.js';
 
@@ -216,12 +216,12 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
     const [times, setTimes] = useState(task?.times ?? true);
     const [perms, setPerms] = useState(task?.perms ?? false);
     const [links, setLinks] = useState(task?.links ?? false);
-    const [frequency, setFrequency] = useState("manual");
+    const [schedules, setSchedules] = useState<ScheduleRule[]>([]);
     const paths = sources.map(s => s.path);
     const request = { sources: paths, destination, recursive, times, perms, links };
     const ready = recursive && [...paths, destination].every(isValidTaskPath);
     const validName = isValidTaskName(name);
-    const valid = ready && validName && !locked && frequency === "manual";
+    const valid = ready && validName && !locked && schedules.length === 0;
     const nameError = (nameTouched || name) && !validName &&
         (name.trim() ? _("Avoid control characters, leading or trailing spaces, and a final backslash.") : _("Enter a name."));
 
@@ -299,7 +299,7 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
                         />
                     </FormGroup>
                 </FormSection>
-                <TaskSchedule frequency={frequency} setFrequency={setFrequency} disabled={saving || locked} />
+                <TaskSchedule rules={schedules} setRules={setSchedules} disabled={saving || locked} />
                 {error && <Alert isInline isLiveRegion variant="danger" title={_("Could not save the task.")}>{error}</Alert>}
                 <Flex>
                     <Button

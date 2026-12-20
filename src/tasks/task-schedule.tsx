@@ -1,26 +1,40 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-import React, { useState } from 'react';
+import React from 'react';
+import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Checkbox } from '@patternfly/react-core/dist/esm/components/Checkbox/index.js';
+import { Divider } from '@patternfly/react-core/dist/esm/components/Divider/index.js';
 import { FormGroup, FormSection } from '@patternfly/react-core/dist/esm/components/Form/index.js';
 import { FormSelect, FormSelectOption } from '@patternfly/react-core/dist/esm/components/FormSelect/index.js';
 import { NumberInput } from '@patternfly/react-core/dist/esm/components/NumberInput/index.js';
 import { TimePicker } from '@patternfly/react-core/dist/esm/components/TimePicker/index.js';
+import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
+import { Split, SplitItem } from '@patternfly/react-core/dist/esm/layouts/Split/index.js';
+import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
+import { MinusCircleIcon } from '@patternfly/react-icons/dist/esm/icons/minus-circle-icon.js';
 
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
 
 const _ = cockpit.gettext;
 
-export const TaskSchedule = ({ frequency, setFrequency, disabled }: {
-    frequency: string;
-    setFrequency: (value: string) => void;
+export interface ScheduleRule {
+    id: number;
+    frequency: "hourly" | "daily" | "weekly" | "monthly";
+    minute: number | "";
+    day: number | "";
+    weekdays: string[];
+    time: string;
+}
+
+const ScheduleFields = ({ rule, update, disabled }: {
+    rule: ScheduleRule;
+    update: (changes: Partial<ScheduleRule>) => void;
     disabled: boolean;
 }) => {
-    const [minute, setMinute] = useState<number | "">(0);
-    const [day, setDay] = useState<number | "">(1);
-    const [weekdays, setWeekdays] = useState(["Mon"]);
+    const { frequency, minute, day, weekdays, time } = rule;
+    const prefix = `task-schedule-${rule.id}`;
     const weekdayLabels = {
         Mon: _("Monday"),
         Tue: _("Tuesday"),
@@ -31,38 +45,21 @@ export const TaskSchedule = ({ frequency, setFrequency, disabled }: {
         Sun: _("Sunday"),
     };
     const noDays = weekdays.length === 0;
-    const [time, setTime] = useState("02:00");
     const hourly = frequency === "hourly";
     const monthly = frequency === "monthly";
-    const scheduled = frequency !== "manual";
-    const zone = _("Times use the server’s local time zone.");
 
-    const { id, label, value, setValue, min, max } = hourly
-        ? { id: "task-minute", label: _("Minute of hour"), value: minute, setValue: setMinute, min: 0, max: 59 }
-        : { id: "task-monthday", label: _("Day of month"), value: day, setValue: setDay, min: 1, max: 31 };
+    const id = prefix + (hourly ? "-minute" : "-monthday");
+    const label = hourly ? _("Minute of hour") : _("Day of month");
+    const value = hourly ? minute : day;
+    const min = hourly ? 0 : 1;
+    const max = hourly ? 59 : 31;
+    const setValue = (next: number | "") => update(hourly ? { minute: next } : { day: next });
     const invalid = value === "" || !Number.isInteger(value) || value < min || value > max;
     const step = (delta: number) => setValue(value === "" ? min : Math.max(min, Math.min(max, Math.trunc(value) + delta)));
-    const help = hourly ? zone : day !== "" && day >= 29 && _("Months without this day are skipped.");
+    const help = monthly && day !== "" && day >= 29 && _("Months without this day are skipped.");
 
     return (
-        <FormSection title={_("Schedule")} titleElement="h2">
-            <FormGroup label={_("Frequency")} fieldId="task-frequency">
-                <FormSelect
-                    id="task-frequency" value={frequency} isDisabled={disabled} onChange={(_, next) => setFrequency(next)}
-                    aria-describedby={scheduled ? "task-frequency-helper" : undefined}
-                >
-                    <FormSelectOption value="manual" label={_("Manual")} />
-                    <FormSelectOption value="hourly" label={_("Hourly")} />
-                    <FormSelectOption value="daily" label={_("Daily")} />
-                    <FormSelectOption value="weekly" label={_("Weekly")} />
-                    <FormSelectOption value="monthly" label={_("Monthly")} />
-                </FormSelect>
-                {scheduled &&
-                <FormHelper
-                    fieldId="task-frequency" variant="warning"
-                    helperText={_("Scheduled tasks cannot be saved yet. Select Manual to save this task.")}
-                />}
-            </FormGroup>
+        <>
             {(hourly || monthly) &&
             <FormGroup fieldId={id} label={label} isRequired>
                 <NumberInput
@@ -84,41 +81,128 @@ export const TaskSchedule = ({ frequency, setFrequency, disabled }: {
             </FormGroup>}
             {frequency === "weekly" &&
             <FormGroup
-                id="task-weekdays" fieldId="task-weekdays" role="group" label={_("Days of the week")} isRequired hasNoPaddingTop
-                aria-invalid={noDays} aria-describedby={noDays ? "task-weekdays-helper" : undefined}
+                id={prefix + "-weekdays"} fieldId={prefix + "-weekdays"} role="group" label={_("Days of the week")} isRequired hasNoPaddingTop
+                aria-invalid={noDays} aria-describedby={noDays ? prefix + "-weekdays-helper" : undefined}
             >
                 <Flex flexWrap={{ default: "wrap" }} rowGap={{ default: "rowGapSm" }}>
                     {Object.entries(weekdayLabels).map(([code, label]) => (
                         <Checkbox
-                            key={code} id={`task-weekday-${code}`} label={label} isDisabled={disabled}
+                            key={code} id={`${prefix}-weekday-${code}`} label={label} isDisabled={disabled}
                             isChecked={weekdays.includes(code)}
-                            onChange={(_, checked) => setWeekdays(Object.keys(weekdayLabels).filter(
-                                day => day === code ? checked : weekdays.includes(day)
-                            ))}
+                            onChange={(_, checked) => update({
+                                weekdays: Object.keys(weekdayLabels).filter(d => d === code ? checked : weekdays.includes(d)),
+                            })}
                         />
                     ))}
                 </Flex>
                 <div aria-live="polite">
-                    <FormHelper fieldId="task-weekdays" helperTextInvalid={noDays && _("Select at least one day.")} />
+                    <FormHelper fieldId={prefix + "-weekdays"} helperTextInvalid={noDays && _("Select at least one day.")} />
                 </div>
             </FormGroup>}
-            {scheduled && !hourly &&
-            <FormGroup fieldId="task-time-input" label={_("Time")} isRequired>
+            {!hourly &&
+            <FormGroup fieldId={prefix + "-time-input"} label={_("Time")} isRequired>
                 <TimePicker
-                    key={String(disabled)} id="task-time" aria-label={_("Time")} is24Hour stepMinutes={15} includeSeconds={false}
-                    time={time} onChange={(_, next) => setTime(next)} isDisabled={disabled}
+                    key={String(disabled)} id={prefix + "-time"} aria-label={_("Time")} is24Hour stepMinutes={15} includeSeconds={false}
+                    time={time} onChange={(_, next) => update({ time: next })} isDisabled={disabled}
                     menuAppendTo={() => document.body}
                     invalidFormatErrorMessage={_("Enter a time in 24-hour format, for example 07:05.")}
                     invalidMinMaxErrorMessage={_("Enter a time between 00:00 and 23:59.")}
                     inputProps={{
                         isRequired: true,
-                        "aria-describedby": "task-time-helper",
+                        "aria-describedby": time ? "task-zone-helper" : prefix + "-time-helper",
                         ...(!time && { validated: "error" }),
-                        onBlur: () => setTime(time.replace(/^(\d{1,2}):(\d)$/, "$1:0$2")),
+                        onBlur: () => update({ time: time.replace(/^(\d{1,2}):(\d)$/, "$1:0$2") }),
                     }}
                 />
-                <FormHelper fieldId="task-time" helperText={zone} helperTextInvalid={!time && _("Enter a time.")} />
+                <FormHelper fieldId={prefix + "-time"} helperTextInvalid={!time && _("Enter a time.")} />
             </FormGroup>}
+        </>
+    );
+};
+
+export const TaskSchedule = ({ rules, setRules, disabled }: {
+    rules: ScheduleRule[];
+    setRules: React.Dispatch<React.SetStateAction<ScheduleRule[]>>;
+    disabled: boolean;
+}) => {
+    const multiple = rules.length > 1;
+    const add = (frequency: ScheduleRule["frequency"]) => {
+        const id = rules.length ? rules[rules.length - 1].id + 1 : 0;
+        setRules([...rules, { id, frequency, minute: 0, day: 1, weekdays: ["Mon"], time: "02:00" }]);
+    };
+
+    const remove = (index: number) => {
+        const next = rules[index + 1] ?? rules[index - 1];
+        document.getElementById(next ? `task-schedule-${next.id}-frequency` : "task-add-schedule")?.focus();
+        setRules(rules.filter((_, i) => i !== index));
+    };
+
+    return (
+        <FormSection title={_("Schedule")} titleElement="h2">
+            {rules.length > 0 &&
+            <FormHelper fieldId="task-zone" helperText={_("Times use the server’s local time zone.")} />}
+            {(rules.length ? rules : [undefined]).map((rule, index) => {
+                const prefix = `task-schedule-${rule?.id ?? 0}`;
+                const update = (changes: Partial<ScheduleRule>) =>
+                    setRules(current => current.map(item => item.id === rule?.id ? { ...item, ...changes } : item));
+                const changeFrequency = (frequency: ScheduleRule["frequency"] | "manual") => {
+                    if (frequency === "manual")
+                        remove(index);
+                    else if (rule)
+                        update({ frequency });
+                    else
+                        add(frequency);
+                };
+
+                return (
+                    <Stack
+                        key={rule?.id ?? "manual"} hasGutter role="group"
+                        aria-labelledby={multiple ? prefix + "-title" : undefined}
+                    >
+                        {index > 0 && <Divider />}
+                        {multiple &&
+                        <Title headingLevel="h3" size="md" id={prefix + "-title"}>
+                            {cockpit.format(_("Schedule $0"), index + 1)}
+                        </Title>}
+                        <FormGroup label={_("Frequency")} fieldId={prefix + "-frequency"}>
+                            <Split>
+                                <SplitItem isFilled>
+                                    <FormSelect
+                                        id={prefix + "-frequency"} value={rule?.frequency ?? "manual"}
+                                        isDisabled={disabled} autoFocus={!!rule}
+                                        onChange={(_, value) => changeFrequency(value as ScheduleRule["frequency"] | "manual")}
+                                    >
+                                        {!multiple && <FormSelectOption value="manual" label={_("Manual")} />}
+                                        <FormSelectOption value="hourly" label={_("Hourly")} />
+                                        <FormSelectOption value="daily" label={_("Daily")} />
+                                        <FormSelectOption value="weekly" label={_("Weekly")} />
+                                        <FormSelectOption value="monthly" label={_("Monthly")} />
+                                    </FormSelect>
+                                </SplitItem>
+                                {rule &&
+                                <SplitItem>
+                                    <Button
+                                        variant="plain" icon={<MinusCircleIcon />} isDisabled={disabled}
+                                        aria-label={cockpit.format(_("Remove schedule $0"), index + 1)}
+                                        onClick={() => remove(index)}
+                                    />
+                                </SplitItem>}
+                            </Split>
+                        </FormGroup>
+                        {rule && <ScheduleFields rule={rule} update={update} disabled={disabled} />}
+                    </Stack>
+                );
+            })}
+            <FormGroup>
+                <Button id="task-add-schedule" variant="link" isInline isDisabled={disabled} onClick={() => add("daily")}>
+                    {_("Add schedule")}
+                </Button>
+                {rules.length > 0 &&
+                <FormHelper
+                    fieldId="task-schedule-warning" variant="warning"
+                    helperText={_("Scheduled tasks cannot be saved yet. Remove all schedules to save this task.")}
+                />}
+            </FormGroup>
         </FormSection>
     );
 };
