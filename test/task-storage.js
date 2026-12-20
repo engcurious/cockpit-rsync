@@ -10,6 +10,7 @@ const created = "2024-02-29T01:13:42Z";
 let hostTime;
 let mode;
 let overrides;
+let activeState;
 const task = {
     name: "Photos 100%",
     sources: ["/My Photos/", "/旅行"],
@@ -84,6 +85,7 @@ function call(path, iface, method, [arg]) {
             Id: { v: path },
             FragmentPath: { v: `${dir}/${path}` },
             LoadState: { v: "loaded" },
+            ActiveState: { v: activeState },
             NeedDaemonReload: { v: false },
             DropInPaths: { v: files.has(policy) ? [policy] : overrides },
             Description: { v: loaded.name },
@@ -115,6 +117,7 @@ QUnit.module("task storage", hooks => {
         hostTime = created;
         mode = 0o644;
         overrides = [];
+        activeState = "inactive";
         cockpit.dbus = () => ({ call, close() {} });
     });
 
@@ -198,6 +201,32 @@ QUnit.module("task storage", hooks => {
         const [unsupported] = await storage.listTasks();
         assert.strictEqual(unsupported.id, saved.id);
         assert.strictEqual(unsupported.severity, "warning");
+    });
+
+    QUnit.test("run rechecks the displayed service and directories without rewriting", async assert => {
+        const saved = await storage.createTask(task);
+        const path = `${dir}/cockpit-rsync-${saved.id}.service`;
+        const tag = tags.get(path);
+        await storage.verifyStart(cockpit.dbus(), saved);
+        assert.equal(tags.get(path), tag);
+        await assert.rejects(storage.verifyStart(cockpit.dbus(), { ...saved, destination: "/旅行/nested" }), hasProblem("invalid-task"));
+        overrides = ["/unverified.conf"];
+        await assert.rejects(storage.verifyStart(cockpit.dbus(), saved), hasProblem("unsupported-task"));
+        overrides = [];
+        loaded = edited;
+        files.set(path, serializeTask(edited, created));
+        await assert.rejects(storage.verifyStart(cockpit.dbus(), saved), hasProblem("change-conflict"));
+    });
+
+    QUnit.test("external execution blocks opening, saving an open edit and starting again", async assert => {
+        const saved = await storage.createTask(task);
+        const { tag } = await storage.loadTask(saved.id);
+        for (activeState of ["activating", "deactivating"]) {
+            await assert.rejects(storage.loadTask(saved.id), hasProblem("task-busy"));
+            await assert.rejects(storage.updateTask(saved.id, tag, edited), hasProblem("task-busy"));
+            await assert.rejects(storage.verifyStart(cockpit.dbus(), saved), hasProblem("task-busy"));
+        }
+        assert.equal(files.get(`${dir}/cockpit-rsync-${saved.id}.service`), serializeTask(task, created));
     });
 
     QUnit.test("edit preserves identity and waits for the user manager to reload before verifying", async assert => {

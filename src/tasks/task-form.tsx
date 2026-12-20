@@ -25,6 +25,7 @@ import { FormHelper } from 'cockpit-components-form-helper.jsx';
 import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
 import { Preview } from '../rsync/preview.js';
+import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
 import { createTask, loadTask, updateTask, type SaveTaskResult } from './task-storage.js';
 import { isValidTaskName, isValidTaskPath } from './tasks.js';
 
@@ -157,20 +158,27 @@ function editError(error: unknown) {
         return _("This task has changed since you opened it. Reload the page before saving.");
     if (problem === "unsupported-task")
         return _("This task could not be verified and cannot be edited.");
+    if (problem === "task-busy")
+        return _("A running or stopping task cannot be edited.");
 }
 
 export const TaskFormPage = ({ id, onSaved }: TaskFormProps & { id: string | null }) => {
     const [original, setOriginal] = useState<OriginalTask | string>();
+    const [status, setStatus] = useState<Status>("unknown");
 
     useEffect(() => {
         if (id === null)
             return;
         let active = true;
-        loadTask(id).then(
+        const monitor = monitorTasks(cockpit.dbus(systemd, { bus: "session" }), (_, value) => setStatus(value));
+        monitor.ready.then(() => active ? loadTask(id, monitor.verified) : undefined).then(
             task => { if (active) setOriginal(task); },
             error => { if (active) setOriginal(editError(error) ?? _("This task could not be loaded.")); }
         );
-        return () => { active = false };
+        return () => {
+            active = false;
+            monitor.close();
+        };
     }, [id]);
 
     if (typeof original === "string")
@@ -187,12 +195,12 @@ export const TaskFormPage = ({ id, onSaved }: TaskFormProps & { id: string | nul
 
     return (
         <WithDialogs>
-            <TaskForm original={original} onSaved={onSaved} />
+            <TaskForm original={original} locked={id !== null && !canRun(status)} onSaved={onSaved} />
         </WithDialogs>
     );
 };
 
-const TaskForm = ({ original, onSaved }: TaskFormProps & { original: OriginalTask | undefined }) => {
+const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: OriginalTask | undefined; locked: boolean }) => {
     const dialogs = useDialogs();
     const task = original?.task;
     const title = task ? _("Edit task") : _("Create task");
@@ -211,7 +219,7 @@ const TaskForm = ({ original, onSaved }: TaskFormProps & { original: OriginalTas
     const request = { sources: paths, destination, recursive, times, perms, links };
     const ready = recursive && [...paths, destination].every(isValidTaskPath);
     const validName = isValidTaskName(name);
-    const valid = ready && validName;
+    const valid = ready && validName && !locked;
     const nameError = (nameTouched || name) && !validName &&
         (name.trim() ? _("Avoid control characters, leading or trailing spaces, and a final backslash.") : _("Enter a name."));
 
@@ -238,7 +246,7 @@ const TaskForm = ({ original, onSaved }: TaskFormProps & { original: OriginalTas
     };
 
     const form = (
-        <fieldset disabled={saving} className="pf-v6-c-form__fieldset">
+        <fieldset disabled={saving || locked} className="pf-v6-c-form__fieldset">
             <Form isHorizontal isWidthLimited onSubmit={handleSubmit}>
                 <FormSection title={_("Task details")} titleElement="h2">
                     <FormGroup label={_("Name")} fieldId="task-name" isRequired>
@@ -314,6 +322,7 @@ const TaskForm = ({ original, onSaved }: TaskFormProps & { original: OriginalTas
 
     return (
         <>
+            {locked && <Alert isInline isLiveRegion variant="warning" title={_("Editing is disabled until the task is inactive.")} />}
             <PageBreadcrumb hasBodyWrapper={false}>
                 <Breadcrumb aria-label={_("Breadcrumb")}>
                     <BreadcrumbItem to={saving ? "" : "#/"}>{_("Tasks")}</BreadcrumbItem>

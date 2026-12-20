@@ -11,7 +11,19 @@ const serviceKeys = ["Result", "ExecMainCode", "ExecMainStatus"];
 const keys = [...unitKeys, ...serviceKeys];
 // A pending read has a null value; explicit undefined blocks reuse across runs.
 type Properties = Record<string, cockpit.Variant | { v: null } | undefined>;
-export type Status = "idle" | "running" | "stopping" | "completed" | "failed" | "unknown";
+export type Status = "idle" | "running" | "stopping" | "stopped" | "completed" | "failed" | "unknown";
+
+export function canRun(value: Status | undefined) {
+    return value === "idle" || value === "completed" || value === "failed" || value === "stopped";
+}
+
+interface Unit {
+    id?: string;
+    props: Properties | null;
+    value: Status;
+    running: boolean;
+    stop?: { done: boolean; observed: boolean };
+}
 
 function status(props: Properties): Status {
     switch (props.ActiveState?.v) {
@@ -35,8 +47,51 @@ function status(props: Properties): Status {
 }
 
 export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value: Status) => void) {
-    const units = new Map<string, { id?: string; props: Properties | null; value: Status; running: boolean }>();
+    const units = new Map<string, Unit>();
+    const paths = new Map<string, string>();
+    const starting = new Set<string>();
+    const pendingJobs = new Set<() => void>();
     let active = true;
+
+    function notify(unit: Unit) {
+        if (active && unit.id)
+            update(unit.id, unit.stop ? (unit.stop.done ? "stopped" : "stopping") : unit.value);
+    }
+
+    function job(id: string, method: "StartUnit" | "StopUnit") {
+        const name = `cockpit-rsync-${id}.service`;
+        let cleanup: () => void;
+        return new Promise<string>((resolve, reject) => {
+            let path: string | undefined;
+            // A fast oneshot can finish before the method reply identifies its job.
+            const early = new Map<string, string>();
+            const match = { path: root, interface: manager, member: "JobRemoved" };
+            const subscription = bus.subscribe(match, (_p, _i, _s, [, object, unit, result]) => {
+                if (unit !== name || typeof object !== "string" || typeof result !== "string")
+                    return;
+                if (!path)
+                    early.set(object, result);
+                else if (path === object)
+                    resolve(result);
+            });
+            const cancel = () => reject(new Error("Task monitoring closed"));
+            pendingJobs.add(cancel);
+            cleanup = () => {
+                pendingJobs.delete(cancel);
+                subscription.remove();
+            };
+            bus.call(root, manager, method, [name, method === "StopUnit" ? "replace" : "fail"]).then(([object]) => {
+                if (typeof object !== "string")
+                    throw new Error("Missing systemd job path");
+                path = object;
+                const result = early.get(path);
+                if (result)
+                    resolve(result);
+                early.clear();
+            })
+                    .catch(reject);
+        }).finally(() => cleanup?.());
+    }
 
     function merge(...sources: (Properties | null)[]) {
         const props: Properties = {};
@@ -52,15 +107,23 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
     function publish(path: string, props: Properties) {
         const previous = units.get(path);
         if (props.ActiveState?.v === "activating" && !previous?.running) {
+            if (previous)
+                delete previous.stop;
             for (const key of serviceKeys)
                 props[key] = undefined;
         }
         const value = status(props);
+        if (previous?.stop && value === "stopping")
+            previous.stop.observed = true;
+        // A stop job may succeed as a no-op after the process already exited.
+        if (previous?.stop && (value === "completed" || (value === "failed" && !previous.stop.observed)))
+            delete previous.stop;
         // An invalidated ActiveState hides the status but does not end the run.
         const running = props.ActiveState?.v === null ? previous?.running ?? false : value === "running";
-        units.set(path, { ...previous, props, value, running });
-        if (previous?.id && previous.value !== value)
-            update(previous.id, value);
+        const unit = { ...previous, props, value, running };
+        units.set(path, unit);
+        if (previous?.value !== value)
+            notify(unit);
     }
 
     const changes = bus.subscribe({
@@ -109,8 +172,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         unit.running = false;
         if (unit.value === "running" || unit.value === "stopping") {
             unit.value = "unknown";
-            if (unit.id)
-                update(unit.id, unit.value);
+            notify(unit);
         }
     });
 
@@ -118,6 +180,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         if (!active)
             return;
         active = false;
+        pendingJobs.forEach(cancel => cancel());
         for (const { id } of units.values()) {
             if (id)
                 update(id, "unknown");
@@ -143,10 +206,54 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
                 units.set(object, current);
             }
             current.id = task.id;
+            paths.set(task.id, object);
             update(task.id, current.value);
+        },
+        async start(id: string, verify: (bus: cockpit.DBusClient) => Promise<void>) {
+            const path = paths.get(id);
+            const available = () => {
+                const unit = path && units.get(path);
+                return active && unit && (unit.stop ? unit.stop.done : canRun(unit.value));
+            };
+            if (!available() || starting.has(id))
+                throw new Error("Task is not available");
+            starting.add(id);
+            try {
+                await verify(bus);
+                if (!available())
+                    throw new Error("Task is not available");
+                const result = await job(id, "StartUnit");
+                if (result !== "done" && !(result === "canceled" && path && units.get(path)?.stop))
+                    throw new Error(`Start job ${result}`);
+            } finally {
+                starting.delete(id);
+            }
+        },
+        async stop(id: string) {
+            const path = paths.get(id);
+            const unit = path && units.get(path);
+            if (!active || !path || !unit || unit.value !== "running" || unit.stop)
+                throw new Error("Task is not running");
+            const stop = { done: false, observed: false };
+            unit.stop = stop;
+            notify(unit);
+            try {
+                const result = await job(id, "StopUnit");
+                if (result !== "done")
+                    throw new Error(`Stop job ${result}`);
+                stop.done = true;
+            } finally {
+                const current = units.get(path);
+                if (current?.stop === stop) {
+                    if (!stop.done)
+                        delete current.stop;
+                    notify(current);
+                }
+            }
         },
         close() {
             active = false;
+            pendingJobs.forEach(cancel => cancel());
             bus.removeEventListener("close", disconnected);
             changes.remove();
             removed.remove();

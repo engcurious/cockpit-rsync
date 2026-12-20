@@ -10,14 +10,21 @@ const success = { Result: { v: "success" }, ExecMainCode: { v: 1 }, ExecMainStat
 
 async function fixture(error) {
     const signals = new Map();
+    const jobs = new Set();
     const events = new EventTarget();
     const states = {};
     const bus = {
         subscribe({ member }, callback) {
+            if (member === "JobRemoved") {
+                jobs.add(callback);
+                return { remove: () => jobs.delete(callback) };
+            }
             signals.set(member, callback);
             return { remove: () => signals.delete(member) };
         },
         async call(object, iface, method, args) {
+            if (method === "StartUnit" || method === "StopUnit")
+                return bus.request(method, ...args);
             if (method === "GetAll")
                 return bus.read(object, iface, args);
             if (error)
@@ -34,6 +41,8 @@ async function fixture(error) {
         signals,
         monitor,
         bus,
+        jobs,
+        finish: (id, job, result) => jobs.forEach(listener => listener("", "", "", [1, job, `cockpit-rsync-${id}.service`, result])),
         verify: (id, unit = idle, service = { Result: { v: "success" } }) =>
             monitor.verified({ task: { id }, object: path(id), unit, service }),
         change: (id, props, invalidated = [], iface = props.ActiveState ? "Unit" : "Service") =>
@@ -41,6 +50,112 @@ async function fixture(error) {
         unload: id => signals.get("UnitRemoved")("", "", "", [id, path(id)]),
     };
 }
+
+QUnit.test("fast start correlates early results by job and service, not method acceptance", async assert => {
+    const { verify, monitor, bus, change, finish, states, unload, jobs } = await fixture();
+    verify("a");
+    bus.request = (method, name, mode) => {
+        assert.deepEqual([method, name, mode], ["StartUnit", "cockpit-rsync-a.service", "fail"]);
+        finish("a", "/other", "failed");
+        change("a", running);
+        change("a", success);
+        change("a", idle);
+        unload("a");
+        finish("a", "/one", "done");
+        finish("b", "/one", "failed");
+        return ["/one"];
+    };
+    await monitor.start("a", async () => {});
+    assert.equal(states.a, "completed");
+    assert.equal(jobs.size, 0);
+    verify("b");
+    bus.request = () => {
+        finish("b", "/two", "done");
+        return ["/two"];
+    };
+    await monitor.start("b", async () => {});
+    assert.equal(states.b, "idle", "a job alone does not establish a successful exit");
+});
+
+QUnit.test("simultaneous starts, duplicate suppression and intentional stop", async assert => {
+    const { verify, monitor, bus, change, finish, states, jobs } = await fixture();
+    verify("a");
+    verify("b");
+    const checked = async () => {};
+    bus.request = (method, name, mode) => {
+        if (method === "StopUnit") {
+            assert.deepEqual([name, mode], ["cockpit-rsync-a.service", "replace"]);
+            finish("a", "/a", "canceled");
+            change("a", { ActiveState: { v: "deactivating" } });
+            change("a", { Result: { v: "exit-code" }, ExecMainStatus: { v: 20 } });
+            change("a", { ActiveState: { v: "failed" } });
+            finish("a", "/stop", "done");
+            return ["/stop"];
+        }
+        const id = name === "cockpit-rsync-a.service" ? "a" : "b";
+        change(id, running);
+        return ["/" + id];
+    };
+    const a = monitor.start("a", checked);
+    const b = monitor.start("b", checked);
+    await assert.rejects(monitor.start("a", checked));
+    assert.deepEqual(states, { a: "running", b: "running" });
+    const stop = monitor.stop("a");
+    assert.equal(states.a, "stopping");
+    await assert.rejects(monitor.stop("a"));
+    await Promise.all([a, stop]);
+    change("a", { ActiveState: { v: "failed" } });
+    assert.equal(states.a, "stopped");
+    change("b", { Result: { v: "exit-code" }, ExecMainStatus: { v: 20 } });
+    change("b", { ActiveState: { v: "failed" } });
+    finish("b", "/b", "failed");
+    await assert.rejects(b, /failed/);
+    assert.equal(states.b, "failed");
+    change("a", running);
+    assert.equal(states.a, "running");
+    assert.equal(jobs.size, 0);
+});
+
+QUnit.test("a no-op stop cannot mask an independent completion or failure", async assert => {
+    const { verify, monitor, bus, change, finish, states } = await fixture();
+    for (const id of ["completed", "failed"]) {
+        verify(id, running);
+        bus.request = () => {
+            if (id === "completed") {
+                change(id, success);
+                change(id, idle);
+            } else {
+                change(id, { ActiveState: { v: "failed" } });
+            }
+            finish(id, "/stop", "done");
+            return ["/stop"];
+        };
+        await monitor.stop(id);
+        assert.equal(states[id], id);
+    }
+});
+
+QUnit.test("revalidation, external starts, failed requests and cleanup", async assert => {
+    const { verify, monitor, bus, change, states, jobs } = await fixture();
+    const checked = async () => {};
+    verify("a");
+    await assert.rejects(monitor.start("unverified", checked));
+    await assert.rejects(monitor.start("a", async () => { throw new Error("changed") }), /changed/);
+    await assert.rejects(monitor.start("a", async () => change("a", running)));
+    assert.equal(jobs.size, 0);
+    bus.request = () => { throw new Error("denied") };
+    await assert.rejects(monitor.stop("a"), /denied/);
+    assert.equal(states.a, "running");
+    change("a", idle);
+    await assert.rejects(monitor.start("a", checked), /denied/);
+    assert.equal(jobs.size, 0);
+    bus.request = () => ["/pending"];
+    const pending = monitor.start("a", checked);
+    await Promise.resolve();
+    monitor.close();
+    await assert.rejects(pending, /closed/);
+    assert.equal(jobs.size, 0);
+});
 
 QUnit.test("only relevant invalidations refresh the affected interface", async assert => {
     const { states, verify, change, bus } = await fixture();

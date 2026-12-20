@@ -12,7 +12,7 @@ const properties = "org.freedesktop.DBus.Properties";
 const filename = /^cockpit-rsync-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.service$/;
 const timeoutPolicy = "/usr/lib/systemd/user/service.d/10-timeout-abort.conf";
 
-type SavedTask = Task & { id: string; readonly created: string };
+export type SavedTask = Task & { id: string; readonly created: string };
 export type UnverifiedTask = { id: string; error: string; severity: "warning" | "danger"; name?: string };
 export type SaveTaskResult = SavedTask | UnverifiedTask;
 
@@ -31,7 +31,7 @@ function unverified(id: string, error: unknown): UnverifiedTask {
     return { id, severity: "danger", error: cockpit.gettext("Could not verify the service. Check the service file and its permissions.") };
 }
 
-function taskError(problem: "invalid-task" | "unsupported-task" | "not-found" | "change-conflict", message: string) {
+function taskError(problem: "invalid-task" | "unsupported-task" | "not-found" | "change-conflict" | "task-busy", message: string) {
     return Object.assign(new Error(message), { problem });
 }
 
@@ -53,14 +53,14 @@ async function validateDirectories(task: Task) {
         output = await cockpit.spawn(["realpath", "-ez", "--", ...paths], { binary: true, err: "message" });
     } catch (error) {
         const hint = cockpit.gettext("Check that all source and destination folders exist and are accessible. $0");
-        throw new Error(cockpit.format(hint, String(error)));
+        throw taskError("invalid-task", cockpit.format(hint, String(error)));
     }
     const [destination, ...sources] = new TextDecoder("utf-8", { fatal: true }).decode(output)
             .slice(0, -1)
             .split("\0")
             .map(path => path === "/" ? path : path + "/");
     if (sources.some(source => source.startsWith(destination) || destination.startsWith(source)))
-        throw new Error(cockpit.gettext("Source and destination directories must not overlap."));
+        throw taskError("invalid-task", cockpit.gettext("Source and destination directories must not overlap."));
 }
 
 async function taskStorage(bus: cockpit.DBusClient) {
@@ -126,10 +126,9 @@ async function readTask(storage: Awaited<ReturnType<typeof taskStorage>>, id: st
     const name = `cockpit-rsync-${id}.service`;
     const path = `${storage.directory}/${name}`;
     const { content, tag } = await readFile(path, storage.uid);
-    if (expected?.tag !== undefined && tag !== expected.tag)
+    if ((expected?.tag !== undefined && tag !== expected.tag) ||
+        (expected?.content !== undefined && content !== expected.content))
         throw taskError("change-conflict", "Task changed since it was opened");
-    if (expected?.content !== undefined && content !== expected.content)
-        throw new Error("Service changed during save");
     const [marker, timestamp] = content.split("\n", 2);
     const format = marker.slice(taskMarker.length);
     if (!marker.startsWith(taskMarker) || !/^\d+$/.test(format))
@@ -177,25 +176,41 @@ function errorMessage(error: unknown) {
     return cockpit.message(String(message));
 }
 
-async function readForEdit(storage: Awaited<ReturnType<typeof taskStorage>>, id: string, expected?: { tag: cockpit.FileTag }) {
+type OnVerified = (snapshot: Awaited<ReturnType<typeof readTask>>) => void;
+
+async function readInactive(storage: Awaited<ReturnType<typeof taskStorage>>, id: string,
+    expected?: { tag?: cockpit.FileTag; content?: string }, onVerified?: OnVerified) {
+    let snapshot;
     try {
         await checkMetadata(storage.directory, "dir", storage.uid);
-        const { task, tag } = await readTask(storage, id, expected);
-        checkTag(tag);
-        return { task, tag };
+        snapshot = await readTask(storage, id, expected);
+        checkTag(snapshot.tag);
     } catch (error) {
         if (error && typeof error === "object" && "problem" in error &&
             (error.problem === "not-found" || error.problem === "change-conflict"))
             throw error;
         throw taskError("unsupported-task", errorMessage(error));
     }
+    const { task, tag, unit } = snapshot;
+    const state = unit.ActiveState?.v;
+    if ((state !== "inactive" && state !== "failed") || (Array.isArray(unit.Job?.v) && unit.Job.v[0] !== 0))
+        throw taskError("task-busy", "Task is not inactive");
+    onVerified?.(snapshot);
+    return { task, tag };
 }
 
-export async function loadTask(id: string) {
+export async function verifyStart(bus: cockpit.DBusClient, task: SavedTask) {
+    checkId(task.id);
+    const content = serializeTask(task, task.created);
+    await validateDirectories(task);
+    await readInactive(await taskStorage(bus), task.id, { content });
+}
+
+export async function loadTask(id: string, onVerified?: OnVerified) {
     checkId(id);
     const bus = cockpit.dbus(systemd, { bus: "session" });
     try {
-        return await readForEdit(await taskStorage(bus), id);
+        return await readInactive(await taskStorage(bus), id, undefined, onVerified);
     } finally {
         bus.close();
     }
@@ -216,13 +231,13 @@ async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<S
     try {
         const storage = await taskStorage(bus);
         const { directory, uid } = storage;
+        await validateDirectories(task);
         const created = tag === "-"
             ? (await cockpit.spawn(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], { err: "message" })).trim()
-            : (await readForEdit(storage, id, { tag })).task.created;
+            : (await readInactive(storage, id, { tag })).task.created;
         let content: string;
         try {
             content = serializeTask(task, created);
-            await validateDirectories(task);
         } catch (error) {
             throw taskError("invalid-task", errorMessage(error));
         }
@@ -250,7 +265,7 @@ async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<S
     }
 }
 
-export async function listTasks(onVerified?: (snapshot: Awaited<ReturnType<typeof readTask>>) => void): Promise<SaveTaskResult[]> {
+export async function listTasks(onVerified?: OnVerified): Promise<SaveTaskResult[]> {
     const bus = cockpit.dbus(systemd, { bus: "session" });
     try {
         const storage = await taskStorage(bus);

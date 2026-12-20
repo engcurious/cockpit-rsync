@@ -33,6 +33,38 @@ msgstr "Läuft"
 msgid "Stopping"
 msgstr "Wird gestoppt"
 
+#: src/tasks/task-list.tsx:50
+msgid "Stopped"
+msgstr "Gestoppt"
+
+#: src/tasks/task-list.tsx:153
+msgid "Stop"
+msgstr "Stoppen"
+
+#: src/tasks/task-list.tsx:156
+msgid "Run now"
+msgstr "Jetzt ausführen"
+
+#: src/tasks/task-list.tsx:141
+msgid "Task $0 has changed or could not be verified. Reload the page."
+msgstr "Aufgabe $0 wurde geändert oder konnte nicht überprüft werden. Laden Sie die Seite neu."
+
+#: src/tasks/task-list.tsx:143
+msgid "Could not run task $0."
+msgstr "Aufgabe $0 konnte nicht ausgeführt werden."
+
+#: src/tasks/task-list.tsx:143
+msgid "Could not stop task $0."
+msgstr "Aufgabe $0 konnte nicht gestoppt werden."
+
+#: src/tasks/task-form.tsx:162
+msgid "A running or stopping task cannot be edited."
+msgstr "Eine Aufgabe kann während der Ausführung oder des Stoppens nicht bearbeitet werden."
+
+#: src/tasks/task-form.tsx:325
+msgid "Editing is disabled until the task is inactive."
+msgstr "Die Bearbeitung ist deaktiviert, bis die Aufgabe inaktiv ist."
+
 #: src/tasks/task-list.tsx:44
 msgid "Completed"
 msgstr "Abgeschlossen"

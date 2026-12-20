@@ -20,10 +20,16 @@ must be manually removed and recreated; they are not converted automatically.
 Tasks with unsupported or invalid services stay in the table without actions.
 Select the warning or error icon to see why. If the name cannot be verified,
 the table shows the service filename instead.
-Use a verified task's actions menu to preview it or choose **Edit**.
+Use a verified task's actions menu to preview it, choose **Edit**, or select
+**Run now** to synchronize immediately as the signed-in user. Cockpit checks
+the saved configuration and directories again but does not run a preview.
+While a task runs, **Stop** asks systemd to terminate it. This does not undo
+transfers or remove the saved task. **Stopped** reflects a confirmed stop
+requested in this view; an interrupted service may appear as Failed after
+reopening the page. Editing is disabled while a task runs or stops.
 Previewing unsaved changes does not save them.
 **Save changes** updates the existing service and reloads the systemd user
-manager without starting the task. Running tasks in Cockpit is not yet available.
+manager without starting the task.
 
 Development requires Cockpit, rsync, Node.js, npm, gettext and make.
 Run `make` to build, then `make devel-install` to link the page into your
