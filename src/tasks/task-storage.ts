@@ -4,7 +4,9 @@ import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
 import { isValidCreated, reconstructTask, serializeTask, serviceFilename, taskFormat, taskMarker, type Task } from "./tasks.js";
+import { parseTimer, serializeTimer, timerName, type Schedule } from "./timers.js";
 
+const maxReadSize = 1024 * 1024;
 const systemd = "org.freedesktop.systemd1";
 const manager = systemd + ".Manager";
 const root = "/org/freedesktop/systemd1";
@@ -62,7 +64,9 @@ async function validateDirectories(task: Task) {
         throw taskError("invalid-task", cockpit.gettext("Source and destination directories must not overlap."));
 }
 
-async function taskStorage(bus: cockpit.DBusClient) {
+type TaskStorage = Awaited<ReturnType<typeof taskStorage>>;
+
+export async function taskStorage(bus: cockpit.DBusClient) {
     const [config, user, [unitPath]] = await Promise.all([
         cockpit.spawn(["systemd-path", "user-configuration"], { err: "message" }),
         cockpit.user(),
@@ -91,14 +95,19 @@ async function taskStorage(bus: cockpit.DBusClient) {
 }
 
 async function checkMetadata(path: string, type: string, uid: number) {
-    const info = await fsinfo(path, ["type", "uid", "mode"], { follow: false });
+    const info = await fsinfo(path, ["type", "uid", "mode", "tag"], { follow: false });
     if (info.type !== type || info.uid !== uid || info.mode === undefined || (info.mode & 0o022))
         throw new VerificationError(cockpit.gettext("The file type, owner or permissions are unsafe."));
+    return info;
 }
 
 async function readFile(path: string, uid: number) {
     await checkMetadata(path, "reg", uid);
-    const file = cockpit.file(path, { binary: true, max_read_size: 1024 * 1024 });
+    return readContents(path);
+}
+
+async function readContents(path: string) {
+    const file = cockpit.file(path, { binary: true, max_read_size: maxReadSize });
     try {
         // Cockpit resolves read() with two arguments; awaiting it directly loses the tag.
         const { bytes, tag } = await file.read().then((bytes, tag?: cockpit.FileTag) => ({ bytes, tag }));
@@ -111,6 +120,93 @@ async function readFile(path: string, uid: number) {
     }
 }
 
+async function replaceFile(path: string, content: string | null, tag: cockpit.FileTag) {
+    const file = cockpit.file(path);
+    try {
+        return await file.replace(content, tag);
+    } finally {
+        file.close();
+    }
+}
+
+async function readTimer(storage: TaskStorage, service: string, expected?: { tag: cockpit.FileTag; content?: string }) {
+    const name = timerName(service);
+    const path = `${storage.directory}/${name}`;
+    await checkMetadata(storage.directory, "dir", storage.uid);
+    // Only absence at the initial no-follow lookup means Manual.
+    const info = await checkMetadata(path, "reg", storage.uid).catch(error => {
+        if (error?.problem === "not-found")
+            return null;
+        throw error;
+    });
+    if (!info)
+        return null;
+    if (expected && (expected.tag === "-" || info.tag !== expected.tag))
+        throw taskError("change-conflict", "Timer changed since it was opened");
+
+    const { content, tag } = await readContents(path);
+    if (tag !== info.tag || (expected?.content !== undefined && expected.content !== content))
+        throw taskError("change-conflict", "Timer changed during verification");
+    try {
+        checkTag(tag);
+        return { ...parseTimer(service, { name, content }), tag };
+    } catch (error) {
+        throw taskError("unsupported-task", errorMessage(error));
+    }
+}
+
+export async function loadTimer(storage: TaskStorage, id: string) {
+    checkId(id);
+    return readTimer(storage, `cockpit-rsync-${id}.service`);
+}
+
+export async function createTimer(storage: TaskStorage, id: string, rules: readonly Schedule[], deferReactivation: boolean) {
+    return saveTimer(storage, id, "-", rules, deferReactivation);
+}
+
+export async function updateTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
+    checkTag(tag);
+    return saveTimer(storage, id, tag, rules, deferReactivation);
+}
+
+async function saveTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
+    checkId(id);
+    const service = `cockpit-rsync-${id}.service`;
+    let timer;
+    try {
+        timer = serializeTimer(service, rules, deferReactivation);
+    } catch (error) {
+        throw taskError("invalid-task", errorMessage(error));
+    }
+    if (!timer)
+        throw taskError("invalid-task", "A timer requires at least one schedule");
+    // Generated timers are ASCII. Never publish a file too large to read back.
+    if (timer.content.length > maxReadSize)
+        throw taskError("invalid-task", "Timer exceeds the file size limit");
+
+    const current = await readTimer(storage, service, { tag });
+    if (!current && tag !== "-")
+        throw taskError("not-found", "Missing timer");
+    const written = await replaceFile(`${storage.directory}/${timer.name}`, timer.content, tag);
+    try {
+        checkTag(written);
+        const result = await readTimer(storage, service, { tag: written, content: timer.content });
+        if (!result)
+            throw new Error("Missing timer");
+        return result;
+    } catch (error) {
+        throw taskError("unsupported-task", "Timer was written but could not be verified: " + errorMessage(error));
+    }
+}
+
+export async function removeTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag) {
+    checkId(id);
+    checkTag(tag);
+    const service = `cockpit-rsync-${id}.service`;
+    if (await readTimer(storage, service, { tag }))
+        await replaceFile(`${storage.directory}/${timerName(service)}`, null, tag);
+}
+
 async function checkTimeoutPolicy() {
     // A missing drop-in makes the service unverifiable, not a missing task.
     const { content } = await readFile(timeoutPolicy, 0).catch(error => {
@@ -121,7 +217,7 @@ async function checkTimeoutPolicy() {
         throw new VerificationError(cockpit.gettext("The systemd timeout policy is not supported."), { severity: "warning" });
 }
 
-async function readTask(storage: Awaited<ReturnType<typeof taskStorage>>, id: string, expected?: { content?: string; tag?: string }) {
+async function readTask(storage: TaskStorage, id: string, expected?: { content?: string; tag?: string }) {
     const name = `cockpit-rsync-${id}.service`;
     const path = `${storage.directory}/${name}`;
     const { content, tag } = await readFile(path, storage.uid);
@@ -177,7 +273,7 @@ function errorMessage(error: unknown) {
 
 type OnVerified = (snapshot: Awaited<ReturnType<typeof readTask>>) => void;
 
-async function readInactive(storage: Awaited<ReturnType<typeof taskStorage>>, id: string,
+async function readInactive(storage: TaskStorage, id: string,
     expected?: { tag?: cockpit.FileTag; content?: string }, onVerified?: OnVerified) {
     let snapshot;
     try {
@@ -244,12 +340,7 @@ async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<S
             await cockpit.spawn(["mkdir", "-p", "--", directory], { err: "message" });
             await checkMetadata(directory, "dir", uid);
         }
-        const file = cockpit.file(`${directory}/cockpit-rsync-${id}.service`);
-        try {
-            await file.replace(content, tag);
-        } finally {
-            file.close();
-        }
+        await replaceFile(`${directory}/cockpit-rsync-${id}.service`, content, tag);
         // Publication succeeded. Report the ID even if systemd cannot verify it; do not retry.
         try {
             // Manager.Reload replies only after the user manager has finished reloading.

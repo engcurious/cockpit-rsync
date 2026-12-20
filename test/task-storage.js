@@ -33,6 +33,7 @@ const hasProblem = problem => error => error.problem === problem;
 let loaded;
 const files = new Map();
 const tags = new Map();
+const metadata = new Map();
 const policy = "/usr/lib/systemd/user/service.d/10-timeout-abort.conf";
 const cockpit = {
     user: () => ({ id: 1001 }),
@@ -57,8 +58,14 @@ const cockpit = {
                 throw Object.assign(new Error("Missing file"), { problem: "not-found" });
             if (tag !== (files.has(path) ? tags.get(path) : "-"))
                 throw Object.assign(new Error("Conflict"), { problem: "change-conflict" });
+            if (content === null) {
+                files.delete(path);
+                tags.delete(path);
+                return "-";
+            }
             files.set(path, content);
             tags.set(path, crypto.randomUUID());
+            return tags.get(path);
         },
         close() {},
     }),
@@ -70,7 +77,8 @@ export function fsinfo(path, attrs, options) {
         throw new Error("Unexpected symlink traversal");
     if (!files.has(path))
         throw Object.assign(new Error("Missing file"), { problem: "not-found" });
-    return { type: path === dir ? "dir" : "reg", uid: path === policy ? 0 : 1001, mode: path === dir ? 0o755 : mode };
+    return { type: path === dir ? "dir" : "reg", uid: path === policy ? 0 : 1001, mode: path === dir ? 0o755 : mode,
+        tag: tags.get(path), ...metadata.get(path) };
 }
 
 function call(path, iface, method, [arg]) {
@@ -101,6 +109,7 @@ QUnit.module("task storage", hooks => {
             resolve(specifier, context, next) {
                 if (specifier === "cockpit" || specifier === "cockpit/fsinfo")
                     return { shortCircuit: true, url: import.meta.url };
+                if (specifier === "./timers.js") return next("./timers.ts", context);
                 return next(specifier === "./tasks.js" ? "./tasks.ts" : specifier, context);
             },
         });
@@ -113,6 +122,7 @@ QUnit.module("task storage", hooks => {
     hooks.beforeEach(() => {
         files.clear();
         tags.clear();
+        metadata.clear();
         loaded = task;
         hostTime = created;
         mode = 0o644;
@@ -337,5 +347,155 @@ QUnit.module("task storage", hooks => {
             assert.strictEqual(result.severity, failReload ? "danger" : "warning");
             assert.strictEqual(files.get(path), serializeTask(edited, created));
         }
+    });
+
+    QUnit.module("timer files", hooks => {
+        const daily = { frequency: "daily", time: "02:00" };
+        const weekly = { frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" };
+        const open = cockpit.file;
+        let units, id, path, service;
+
+        hooks.beforeEach(async () => {
+            ({ id } = await storage.createTask(task));
+            service = `${dir}/cockpit-rsync-${id}.service`;
+            path = service.replace(/\.service$/, ".timer");
+            units = await storage.taskStorage(cockpit.dbus());
+            units.bus.call = () => { throw new Error("Unexpected systemd call"); };
+        });
+
+        hooks.afterEach(assert => {
+            cockpit.file = open;
+            assert.strictEqual(files.get(service), serializeTask(task, created), "Service remains intact");
+        });
+
+        QUnit.test("manual task, mixed schedules, compatibility update and removal", async assert => {
+            assert.strictEqual(await storage.loadTimer(units, id), null);
+            assert.deepEqual((await storage.loadTask(id)).task, { ...task, id, created });
+            const rules = [daily, weekly];
+            const saved = await storage.createTimer(units, id, rules, true);
+            assert.deepEqual(saved, { rules, deferReactivation: true, tag: tags.get(path) });
+            assert.true(files.get(path).includes("DeferReactivation=true"));
+            assert.deepEqual(await storage.loadTimer(units, id), saved);
+            const updated = await storage.updateTimer(units, id, saved.tag, [weekly], false);
+            assert.notStrictEqual(updated.tag, saved.tag);
+            assert.false(files.get(path).includes("DeferReactivation"));
+            assert.deepEqual(updated, { rules: [weekly], deferReactivation: false, tag: tags.get(path) });
+            assert.deepEqual(await storage.loadTimer(units, id), updated);
+            await storage.removeTimer(units, id, updated.tag);
+            assert.false(files.has(path));
+            await storage.removeTimer(units, id, updated.tag);
+            assert.strictEqual(await storage.loadTimer(units, id), null);
+        });
+
+        QUnit.test("invalid names, schedules and tags never publish a timer", async assert => {
+            const invalid = hasProblem("invalid-task");
+            for (const name of [id + ".timer", "../" + id, service]) {
+                await assert.rejects(storage.loadTimer(units, name), invalid);
+                await assert.rejects(storage.createTimer(units, name, [daily], true), invalid);
+            }
+            for (const rules of [[], [daily, daily], [{ ...daily, time: "24:00" }]])
+                await assert.rejects(storage.createTimer(units, id, rules, true), invalid);
+            await assert.rejects(storage.updateTimer(units, id, "-", [daily], false), invalid);
+            await assert.rejects(storage.removeTimer(units, id, "-"), invalid);
+            await assert.rejects(storage.updateTimer(units, id, "old", [daily], false), hasProblem("not-found"));
+            assert.false(files.has(path));
+        });
+
+        QUnit.test("unmanaged content and unsafe files cannot be loaded, replaced or removed", async assert => {
+            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const original = files.get(path);
+            async function refused(expected) {
+                const before = files.get(path);
+                await assert.rejects(storage.loadTimer(units, id), expected);
+                await assert.rejects(storage.updateTimer(units, id, tag, [weekly], true), expected);
+                await assert.rejects(storage.removeTimer(units, id, tag), expected);
+                await assert.rejects(storage.createTimer(units, id, [weekly], true));
+                assert.strictEqual(files.get(path), before);
+                assert.strictEqual(tags.get(path), tag);
+            }
+            for (const content of ["", "[Timer]\n", original + "Unit=other.service\n"]) {
+                files.set(path, content);
+                await refused(hasProblem("unsupported-task"));
+            }
+            files.set(path, original);
+            for (const attrs of [{ type: "lnk" }, { type: "dir" }, { type: "fifo" }, { uid: 0 }, { mode: 0o666 }]) {
+                metadata.set(path, attrs);
+                await refused(/unsafe/);
+            }
+            metadata.clear();
+            metadata.set(dir, { type: "lnk" });
+            await refused(/unsafe/);
+        });
+
+        QUnit.test("creation conflicts and stale edits preserve the current timer", async assert => {
+            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const conflict = hasProblem("change-conflict");
+            await assert.rejects(storage.createTimer(units, id, [weekly], true), conflict);
+            const updated = await storage.updateTimer(units, id, tag, [weekly], true);
+            await assert.rejects(storage.updateTimer(units, id, tag, [daily], false), conflict);
+            await assert.rejects(storage.removeTimer(units, id, tag), conflict);
+            await assert.rejects(storage.updateTimer(units, id, updated.tag, [], false), hasProblem("invalid-task"));
+            assert.deepEqual(await storage.loadTimer(units, id), updated);
+        });
+
+        QUnit.test("a changed or missing read tag cannot authenticate a timer", async assert => {
+            const { tag } = await storage.createTimer(units, id, [daily], false);
+            metadata.set(path, { tag });
+            tags.set(path, "changed-during-read");
+            const conflict = hasProblem("change-conflict");
+            await assert.rejects(storage.loadTimer(units, id), conflict);
+            await assert.rejects(storage.updateTimer(units, id, tag, [weekly], true), conflict);
+            await assert.rejects(storage.removeTimer(units, id, tag), conflict);
+            assert.strictEqual(tags.get(path), "changed-during-read");
+            metadata.clear();
+            tags.delete(path);
+            await assert.rejects(storage.loadTimer(units, id), hasProblem("unsupported-task"));
+        });
+
+        QUnit.test("conditional replace protects creation, editing and deletion after lookup", async assert => {
+            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const original = files.get(path);
+            cockpit.file = name => ({
+                ...open(name),
+                replace(content, expected) {
+                    files.set(name, "external");
+                    tags.set(name, "external");
+                    return open(name).replace(content, expected);
+                },
+            });
+            const conflict = hasProblem("change-conflict");
+            await assert.rejects(storage.updateTimer(units, id, tag, [weekly], true), conflict);
+            assert.strictEqual(files.get(path), "external");
+            files.set(path, original);
+            tags.set(path, tag);
+            await assert.rejects(storage.removeTimer(units, id, tag), conflict);
+            assert.strictEqual(files.get(path), "external");
+            files.delete(path);
+            tags.delete(path);
+            await assert.rejects(storage.createTimer(units, id, [weekly], true), conflict);
+            assert.strictEqual(files.get(path), "external");
+        });
+
+        QUnit.test("permission failures propagate and failed verification never retries", async assert => {
+            const denied = () => { throw Object.assign(new Error("Denied"), { problem: "access-denied" }); };
+            cockpit.file = name => ({ ...open(name), replace: denied });
+            await assert.rejects(storage.createTimer(units, id, [daily], false), hasProblem("access-denied"));
+            assert.false(files.has(path));
+            let writes = 0;
+            cockpit.file = name => ({
+                ...open(name),
+                replace(content, tag) {
+                    writes++;
+                    return open(name).replace(content.replace("02:00", "03:00"), tag);
+                },
+            });
+            await assert.rejects(storage.createTimer(units, id, [daily], false), /written but could not be verified/);
+            assert.strictEqual(writes, 1);
+            assert.true(files.get(path).includes("03:00"));
+            cockpit.file = name => ({ ...open(name), read: denied });
+            await assert.rejects(storage.loadTimer(units, id), hasProblem("access-denied"));
+            await assert.rejects(storage.removeTimer(units, id, tags.get(path)), hasProblem("access-denied"));
+            assert.true(files.has(path));
+        });
     });
 });

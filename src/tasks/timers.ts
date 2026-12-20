@@ -33,7 +33,7 @@ export function scheduleWeekdays(days: string[]) {
     }
 }
 
-function timerName(service: string) {
+export function timerName(service: string) {
     if (typeof service !== "string" || !serviceFilename.test(service))
         throw new Error("Invalid task service name");
     return service.replace(/\.service$/, ".timer");
