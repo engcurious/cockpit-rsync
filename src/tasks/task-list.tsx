@@ -8,6 +8,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert } from '@patternfly/react-core/dist/esm/components/Alert/index.js';
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Card, CardHeader, CardTitle } from '@patternfly/react-core/dist/esm/components/Card/index.js';
+import {
+    DescriptionList, DescriptionListDescription, DescriptionListGroup, DescriptionListTerm
+} from '@patternfly/react-core/dist/esm/components/DescriptionList/index.js';
 import { EmptyState, EmptyStateBody, EmptyStateFooter } from '@patternfly/react-core/dist/esm/components/EmptyState/index.js';
 import { Icon } from '@patternfly/react-core/dist/esm/components/Icon/index.js';
 import { MenuToggle } from '@patternfly/react-core/dist/esm/components/MenuToggle/index.js';
@@ -15,6 +18,7 @@ import { Popover } from '@patternfly/react-core/dist/esm/components/Popover/inde
 import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { Bullseye } from '@patternfly/react-core/dist/esm/layouts/Bullseye/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
+import { Grid, GridItem } from '@patternfly/react-core/dist/esm/layouts/Grid/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import { CheckCircleIcon } from '@patternfly/react-icons/dist/esm/icons/check-circle-icon.js';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
@@ -168,7 +172,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                     rowData={{ actionProps: { shouldFocusToggleOnSelect: true } }}
                     actionsToggle={({ toggleRef, onToggle, isOpen }) => (
                         <MenuToggle
-                            ref={toggleRef} variant="plain" icon={<EllipsisVIcon />}
+                            ref={toggleRef} variant="plain" size="sm" icon={<EllipsisVIcon />}
                             aria-label={cockpit.format(_("Actions for $0"), task.name)}
                             onClick={onToggle} isExpanded={isOpen}
                         />
@@ -183,8 +187,6 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     };
 
     const saved = result && list ? list.find(task => task.id === result.id) : result;
-    const wrap = { modifier: "breakWord", style: { whiteSpace: "pre-wrap" } } as const;
-    const unavailable = <span role="img" aria-label={_("Not available")}>&mdash;</span>;
     return (
         <Stack hasGutter>
             {error && <Alert isInline isLiveRegion variant="danger" title={error} />}
@@ -204,26 +206,53 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                 <ListingTable
                     aria-label={_("Tasks")}
                     variant="compact"
-                    columns={[
-                        { title: _("Name"), header: true }, _("Source"), _("Destination"), _("Created"), _("Status"),
-                        { title: "", props: { screenReaderText: _("Actions") } }
-                    ]}
-                    rows={list.map(task => ({
+                    showHeader={false}
+                    gridBreakPoint=""
+                    columns={[_("Tasks")]}
+                    rows={list.map((task, index) => ({
                         props: { key: task.id },
-                        columns: "error" in task
-                            ? [
-                                { title: <TaskProblem task={task} />, props: { modifier: "breakWord" } },
-                                unavailable, unavailable, unavailable, unavailable,
-                                { title: "", props: { isActionCell: true } }
-                            ]
-                            : [
-                                { title: task.name, props: wrap },
-                                { title: task.sources.join("\n"), props: wrap },
-                                { title: task.destination, props: wrap },
-                                { title: <time dateTime={task.created}>{dateTime(new Date(task.created))}</time> },
-                                { title: <span><TaskStatus value={statuses[task.id]} /></span>, props: { modifier: "nowrap" } },
-                                { title: actions(task), props: { hasAction: true, modifier: "fitContent" } }
-                            ]
+                        columns: [
+                            <Grid key={task.id} className="task-summary">
+                                <GridItem span={12} sm={4} md={5} lg={6} xl={7}>
+                                    {"error" in task
+                                        ? <TaskProblem task={task} />
+                                        : <strong id={`simple-node${index}`}>{task.name}</strong>}
+                                </GridItem>
+                                <GridItem span={12} sm={3} lg={2}>
+                                    <span className="pf-v6-screen-reader">{_("Status")}: </span>
+                                    {"error" in task
+                                        ? <span role="img" aria-label={_("Not available")}>&mdash;</span>
+                                        : <TaskStatus value={statuses[task.id]} />}
+                                </GridItem>
+                                {!("error" in task) &&
+                                <>
+                                    <GridItem span={12} sm={5} md={4} xl={3}>{actions(task)}</GridItem>
+                                    <GridItem span={12}>
+                                        <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
+                                            <DescriptionListGroup>
+                                                <DescriptionListTerm>{_("Source")}</DescriptionListTerm>
+                                                <DescriptionListDescription>{task.sources.join("\n")}</DescriptionListDescription>
+                                            </DescriptionListGroup>
+                                            <DescriptionListGroup>
+                                                <DescriptionListTerm>{_("Destination")}</DescriptionListTerm>
+                                                <DescriptionListDescription>{task.destination}</DescriptionListDescription>
+                                            </DescriptionListGroup>
+                                        </DescriptionList>
+                                    </GridItem>
+                                </>}
+                            </Grid>
+                        ],
+                        expandedContent: !("error" in task) &&
+                            <div className="task-details">
+                                <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
+                                    <DescriptionListGroup>
+                                        <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
+                                        <DescriptionListDescription>
+                                            <time dateTime={task.created}>{dateTime(new Date(task.created))}</time>
+                                        </DescriptionListDescription>
+                                    </DescriptionListGroup>
+                                </DescriptionList>
+                            </div>
                     }))}
                 />}
             </Card>

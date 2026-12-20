@@ -8,7 +8,8 @@ elapsed time, changes detected and the total size of new and updated regular
 files (not transfer bytes). Totals cover all changes; the table shows the first
 100. **Create** saves a local task as a systemd user service without starting
 or enabling it. A preview is optional. The **Tasks** tab shows saved tasks
-with their ordered sources, destination and local creation date and time.
+with their ordered sources and destination. Expand a verified task with
+its chevron to see the creation date and time in your local time zone.
 For verified tasks, **Status** follows the systemd user service live, including
 changes started outside Cockpit. **Idle** means there is no current run or
 known outcome. **Unknown** means the state could not be determined.

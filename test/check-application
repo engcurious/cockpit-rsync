@@ -356,11 +356,15 @@ class TestApplication(testlib.MachineCase):
         b.wait_in_text("#app", "Task Daily backup saved.")
         b.wait_text('#app [role=tab][aria-selected=true]', "Tasks")
         table = '#app table[aria-label="Tasks"]'
-        rows = f"{table} tbody tr"
+        rows = f"{table} tbody"
         b.wait_count(rows, 1)
-        b.wait_text(f"{rows} th", "Daily backup")
-        b.wait_text(f"{rows} td:nth-child(2)", f"{root}/first/\n{root}/second")
-        b.wait_text(f"{rows} td:nth-child(3)", f"{root}/dest/")
+        b.wait_text(f"{rows} strong", "Daily backup")
+        toggle = f"{rows} tr:first-child td:first-child button"
+        b.wait_attr(toggle, "aria-expanded", "false")
+        b.wait_text(f"{rows} tr:first-child dl > :first-child dt", "Source")
+        b.wait_text(f"{rows} tr:first-child dl > :first-child dd", f"{root}/first/\n{root}/second")
+        b.wait_text(f"{rows} tr:first-child dl > :last-child dt", "Destination")
+        b.wait_text(f"{rows} tr:first-child dl > :last-child dd", f"{root}/dest/")
         files = m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()
         self.assertEqual(len(files), 1)
         expected = f'ExecStart=:/usr/bin/rsync --recursive --links -- "{root}/first/" "{root}/second" "{root}/dest/"'
@@ -368,7 +372,11 @@ class TestApplication(testlib.MachineCase):
         self.assertIn(expected, content)
         created = content.splitlines()[1].removeprefix("# Created: ")
         self.assertRegex(created, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        cell = f"{rows} td:nth-child(4) time"
+        b.focus(toggle)
+        b.key("Enter")
+        b.wait_attr(toggle, "aria-expanded", "true")
+        b.wait_text(f"{rows} tr:last-child dt", "Created")
+        cell = f"{rows} time"
         b.wait_attr(cell, "datetime", created)
         formatted = b.eval_js(f"""new Intl.DateTimeFormat(cockpit.language.replace('_', '-'),
             {{dateStyle: 'medium', timeStyle: 'short'}}).format(new Date('{created}'))""")
@@ -407,12 +415,19 @@ class TestApplication(testlib.MachineCase):
         self.assertNotIn("could not be verified", b.text("#app"))
         b.wait_not_present(submit)
         b.wait_count(rows, 2)
-        source = f"{rows} td:nth-child(2):contains('Photos')"
+        source = f"{rows} dd:contains('Photos')"
         self.assertEqual(b.eval_js(f"ph_find({json.dumps(source)}).innerText"), long_source)
         self.assertTrue(b.eval_js("document.querySelector('table').scrollWidth <= document.documentElement.clientWidth"))
+        for name in ("Daily backup", "Recovered"):
+            b.click(f'{rows}:has(button[aria-label="Actions for {name}"]) td:first-child button')
+        b.wait_count(f'{toggle}[aria-expanded="true"]', 2)
+        b.key("Space")
+        b.wait_count(f'{toggle}[aria-expanded="true"]', 1)
+        b.wait_visible(f'{rows}:has(button[aria-label="Actions for Daily backup"]) time')
         b.reload()
         b.enter_page("/rsync")
         b.wait_count(rows, 2)
+        b.wait_count(f'{toggle}[aria-expanded="false"]', 2)
         self.assertNotIn("could not be verified", b.text("#app"))
 
         b.click('#app [role=tab]:contains("Connections")')
@@ -422,6 +437,7 @@ class TestApplication(testlib.MachineCase):
         m.execute(f"cp -p {files[0]} {path}; echo RemainAfterExit=yes >> {path}")
         b.click('#app [role=tab]:contains("Tasks")')
         b.wait_count(rows, 3)
+        b.wait_count(toggle, 2)
         b.wait_count(f'{rows} button[aria-label^="Actions for"]', 2)
         b.click(f'{rows} button[aria-label="Unsupported configuration: Daily backup"]')
         b.wait_in_text("[role=dialog]", f"cockpit-rsync-{identifier}.service")
@@ -456,9 +472,9 @@ class TestApplication(testlib.MachineCase):
                   f"chown admin {directory}/{legacy} {directory}/{invalid}")
         self.login_and_go("/rsync", superuser=False)
         b.wait_count("#app table tbody tr", 2)
-        for column in ("Source", "Destination", "Created", "Status"):
-            b.wait_count(f'#app table td[data-label="{column}"] [aria-label="Not available"]', 2)
-        b.wait_not_present('#app table td button, #app .pf-v6-c-alert')
+        b.wait_count('#app table [aria-label="Not available"]', 2)
+        b.wait_count("#app table button", 2)
+        b.wait_not_present('#app table dl, #app .pf-v6-c-alert')
         self.assertNotIn("No tasks", b.text("#app"))
         for title, file, key, reason in (("Unsupported configuration", legacy, "Enter", "format 1"),
                                          ("Invalid configuration", invalid, "Space", "creation timestamp")):
@@ -496,7 +512,7 @@ class TestApplication(testlib.MachineCase):
         items = '[role="menu"] [role="menuitem"]'
 
         def preview(name):
-            actions = f'#app table[aria-label="Tasks"] tr:contains("{name}") td:last-child'
+            actions = f'#app tbody:has(button[aria-label="Actions for {name}"])'
             b.wait_count(f'{actions} button:enabled:contains("Run now")', 1)
             b.click(f'{actions} button[aria-label="Actions for {name}"]')
             b.wait_count(items, 2)
@@ -510,12 +526,12 @@ class TestApplication(testlib.MachineCase):
             preview(name)
             b.click(f"{dialog} button:contains('Rsync command')")
             b.wait_in_text(f"{dialog} code:contains('--dry-run')", f"--recursive {args} {root}/dest/")
-            created = b.attr(f'#app tr:contains("{name}") time', "datetime")
+            created = b.attr(f'#app tbody:has(button[aria-label="Actions for {name}"]) time', "datetime")
             self.assertNotIn(created, b.text(f"{dialog} code:contains('--dry-run')"))
             b.click(f"{dialog} button:contains('Close')")
             b.wait_not_present(dialog)
             b.wait_visible(f'#app button[aria-label="Actions for {name}"]:focus')
-            b.wait_count('#app table[aria-label="Tasks"] tbody tr', 2)
+            b.wait_count('#app table[aria-label="Tasks"] tbody td:first-child button[aria-expanded=false]', 2)
         self.assertEqual(m.execute(f"ls -A {root}/dest"), "")
         m.execute(f"rmdir {root}/second")
         preview("Second")
