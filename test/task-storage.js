@@ -112,12 +112,13 @@ QUnit.module("task storage", hooks => {
                 if (specifier === "cockpit" || specifier === "cockpit/fsinfo")
                     return { shortCircuit: true, url: import.meta.url };
                 if (specifier === "./task-execution.js") return next("./task-execution.ts", context);
+                if (specifier === "./task-storage.js") return next("./task-storage.ts", context);
                 if (specifier === "./timers.js") return next("./timers.ts", context);
                 return next(specifier === "./tasks.js" ? "./tasks.ts" : specifier, context);
             },
         });
         try {
-            storage = await import("../src/tasks/task-storage.ts");
+            storage = { ...await import("../src/tasks/task-storage.ts"), ...await import("../src/tasks/timer-lifecycle.ts") };
             ({ serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();

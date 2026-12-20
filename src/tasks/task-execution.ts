@@ -3,9 +3,9 @@
 import type cockpit from "cockpit";
 
 export const systemd = "org.freedesktop.systemd1";
-const root = "/org/freedesktop/systemd1";
-const manager = systemd + ".Manager";
-const properties = "org.freedesktop.DBus.Properties";
+export const root = "/org/freedesktop/systemd1";
+export const manager = systemd + ".Manager";
+export const properties = "org.freedesktop.DBus.Properties";
 const unitKeys = ["ActiveState", "SubState"];
 const serviceKeys = ["Result", "ExecMainCode", "ExecMainStatus"];
 const keys = [...unitKeys, ...serviceKeys];
