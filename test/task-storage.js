@@ -697,20 +697,10 @@ QUnit.module("task storage", hooks => {
         const object = root + "/unit/fixture";
         const rules = [{ frequency: "daily", time: "02:00" }];
         const open = cockpit.file;
-        let saved, units, service, name, path, operations, signals, state, link;
+        let saved, units, service, name, path, operations, signals, state, link, setEnabled;
         const replacement = [{ frequency: "hourly", minute: 25 }, { frequency: "daily", time: "18:30" }];
         const replace = (tag, schedules = replacement) => storage.replaceSchedule(units, saved, tag, schedules);
         const remove = tag => storage.removeSchedule(units, saved, tag);
-        function setEnabled(enabled) {
-            state.enabled = enabled;
-            if (enabled) {
-                files.set(link, path);
-                metadata.set(link, { type: "lnk", target: path });
-            } else {
-                files.delete(link);
-                metadata.delete(link);
-            }
-        }
         function existing(enabled = true, active = enabled) {
             files.set(path, serializeTimer(service, rules, state.supported).content);
             tags.set(path, "original");
@@ -722,20 +712,30 @@ QUnit.module("task storage", hooks => {
         const activate = () => storage.activateTimer(units, saved, rules);
         const at = step => error => error.progress?.step === step;
 
-        hooks.beforeEach(async assert => {
-            saved = await storage.createTask(task);
-            service = `cockpit-rsync-${saved.id}.service`;
-            name = service.replace(/\.service$/, ".timer");
-            path = dir + "/" + name;
-            units = await storage.taskStorage(cockpit.dbus());
-            link = dir + "/timers.target.wants/" + name;
-            operations = [];
-            signals = new Set();
-            state = {
+        async function lifecycleFixture(assert) {
+            const saved = await storage.createTask(task);
+            const service = `cockpit-rsync-${saved.id}.service`;
+            const name = service.replace(/\.service$/, ".timer");
+            const path = dir + "/" + name;
+            const units = await storage.taskStorage(cockpit.dbus());
+            const link = dir + "/timers.target.wants/" + name;
+            const operations = [];
+            const signals = new Set();
+            const state = {
                 supported: true, enabled: false, active: false, stamp: true, last: 0, result: "done",
                 next: 1800000000000000, finalCalls: [],
                 job: [0, "/"], early: false, closeHandlers: new Set(),
             };
+            function setEnabled(enabled) {
+                state.enabled = enabled;
+                if (enabled) {
+                    files.set(link, path);
+                    metadata.set(link, { type: "lnk", target: path });
+                } else {
+                    files.delete(link);
+                    metadata.delete(link);
+                }
+            }
             units.bus.addEventListener = (event, handler) => state.closeHandlers.add(handler);
             units.bus.removeEventListener = (event, handler) => state.closeHandlers.delete(handler);
             units.bus.subscribe = (match, handler) => {
@@ -744,11 +744,15 @@ QUnit.module("task storage", hooks => {
                 return { remove: () => signals.delete(handler) };
             };
             units.bus.call = async (target, iface, method, args) => {
+                if (state.offline) throw new Error("Bus disconnected");
+                if (method === "Get" && args[1] === "UnitPath") return [{ v: [dir] }];
                 if (operations.at(-1) === "StartUnit")
                     state.finalCalls.push([method, ...args]);
                 if (method === "LoadUnit") {
                     if (args[0] === service) return [service];
                     assert.deepEqual(args, [name]);
+                    // GetUnit only looks up an object. LoadUnit can populate the manager's cache.
+                    if (!state.loaded) state.content = files.get(path);
                     state.loaded = true;
                     return [object];
                 }
@@ -758,7 +762,7 @@ QUnit.module("task storage", hooks => {
                 }
                 if (method === "GetAll") {
                     assert.strictEqual(target, object);
-                    const content = files.get(path);
+                    const content = state.content;
                     const found = content !== undefined || state.external;
                     const props = args[0] === systemd + ".Unit" ? {
                         Id: name, FragmentPath: found ? path : "", LoadState: found ? "loaded" : "not-found",
@@ -789,7 +793,7 @@ QUnit.module("task storage", hooks => {
                 }
                 if (method === "GetUnitFileState") {
                     assert.deepEqual(args, [name]);
-                    return [state.enabled ? "enabled" : "disabled"];
+                    return [files.has(link) ? "enabled" : "disabled"];
                 }
                 if (method === "GetUnit") {
                     assert.deepEqual(args, [name]);
@@ -801,14 +805,15 @@ QUnit.module("task storage", hooks => {
                 switch (method) {
                 case "Reload":
                     if (state.replace) tags.set(path, "external");
-                    if (!state.active && !state.enabled && !state.retained) {
-                        state.loaded = false;
-                        if (state.cleaned && !state.stamp) state.last = 0;
-                    }
                     if (state.failReload === operations.filter(op => op === "Reload").length) {
                         state.stale = files.has(path);
                         throw new Error("Reload failed");
                     }
+                    if (!state.active && !state.enabled && !state.retained) {
+                        state.loaded = false;
+                        if (state.cleaned && !state.stamp) state.last = 0;
+                    }
+                    state.content = files.get(path);
                     state.stale = false;
                     return [];
                 case "CleanUnit":
@@ -822,6 +827,7 @@ QUnit.module("task storage", hooks => {
                 case "EnableUnitFiles":
                     assert.deepEqual(args, [[name], false, false]);
                     assert.false(state.stamp);
+                    if (files.has(link)) return [true, []]; // force=false never replaces a link
                     setEnabled(true);
                     if (state.serviceChanged) tags.set(dir + "/" + service, "changed");
                     return [true, state.noLink ? [] : [["symlink", dir + "/timers.target.wants/" + name, path]]];
@@ -852,7 +858,10 @@ QUnit.module("task storage", hooks => {
                             signal("", "", "", [2, "/job", name, state.result]);
                         }
                     };
-                    if (state.disconnect) setTimeout(() => state.closeHandlers.forEach(handler => handler()), 0);
+                    if (state.disconnect) setTimeout(() => {
+                        state.offline = true;
+                        state.closeHandlers.forEach(handler => handler());
+                    }, 0);
                     else if (state.early) finish();
                     else setTimeout(finish, 0);
                     return ["/job"];
@@ -861,7 +870,33 @@ QUnit.module("task storage", hooks => {
                     throw new Error("Unexpected method " + method);
                 }
             };
+            return { saved, units, service, name, path, operations, signals, state, link, setEnabled };
+        }
+
+        hooks.beforeEach(async assert => {
+            ({ saved, units, service, name, path, operations, signals, state, link, setEnabled } = await lifecycleFixture(assert));
         });
+
+        // Discard the caller's storage context and task snapshot, retaining only the host fixtures.
+        async function reconnect() {
+            state.offline = false;
+            units = await storage.taskStorage({ ...units.bus });
+            saved = (await storage.loadTask(saved.id)).task;
+            operations.length = 0;
+            return storage.inspectTimer(units, saved.id);
+        }
+
+        function afterCall(method, callback) {
+            const call = units.bus.call;
+            units.bus.call = async (...args) => {
+                const reply = await call(...args);
+                if (args[2] === method) {
+                    units.bus.call = call;
+                    callback(reply);
+                }
+                return reply;
+            };
+        }
 
         hooks.afterEach(assert => {
             cockpit.file = open;
@@ -927,6 +962,7 @@ QUnit.module("task storage", hooks => {
             await assert.rejects(activate(), at("preflight"));
             assert.false(files.has(path));
             state.external = false;
+            state.loaded = false; // The next scenario starts with a different unit on disk.
             files.set(path, serializeTimer(service, rules, false).content);
             tags.set(path, "existing");
             await assert.rejects(activate(), hasProblem("change-conflict"));
@@ -1206,6 +1242,254 @@ QUnit.module("task storage", hooks => {
             operations.length = 0;
             await assert.rejects(storage.recoverSchedule(units, saved, failure.progress.recovery), hasProblem("change-conflict"));
             assert.deepEqual(operations, []);
+        });
+
+        QUnit.todo("an external stop and disable supersede earlier recovery intent", async assert => {
+            state.fail = "Subscribe";
+            const tag = existing();
+            const { progress } = await replace(tag).catch(error => error);
+            assert.strictEqual(progress.observed.activeState, "active");
+            assert.strictEqual(progress.observed.unitFileState, "enabled");
+            state.fail = undefined;
+            state.active = false;
+            setEnabled(false);
+            assert.strictEqual(tags.get(path), tag);
+            operations.length = 0;
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), "Require a fresh decision");
+            assert.false(operations.includes("EnableUnitFiles"), "Do not undo external disablement");
+            assert.false(operations.includes("StartUnit"), "Do not restart an externally stopped timer");
+        });
+
+        QUnit.test("successful start with invalid final state reports the still active timer", async assert => {
+            state.next = 0;
+            const { progress } = await activate().catch(error => error);
+            assert.strictEqual(progress.step, "verify-active");
+            assert.strictEqual(progress.jobResult, "done");
+            assert.strictEqual(progress.observed.activeState, "active");
+            assert.strictEqual(progress.observed.unitFileState, "enabled");
+            assert.strictEqual(progress.observed.nextElapseUSecRealtime, null);
+            assert.deepEqual(operations.slice(operations.indexOf("StartUnit")), ["StartUnit"]);
+            assert.true(files.has(link));
+            assert.strictEqual(progress.fileTag, tags.get(path));
+        });
+
+        QUnit.test("lost start reply after early completion preserves the observed active timer", async assert => {
+            state.early = true;
+            afterCall("StartUnit", () => { throw new Error("Reply lost") });
+            const { progress } = await activate().catch(error => error);
+            assert.strictEqual(progress.step, "start");
+            assert.strictEqual(progress.jobResult, null);
+            assert.strictEqual(progress.observed.activeState, "active");
+            assert.deepEqual(operations.slice(operations.indexOf("StartUnit")), ["StartUnit"]);
+            assert.true(files.has(link));
+        });
+
+        QUnit.test("disconnect after submission leaves runtime unknown until fresh inspection", async assert => {
+            state.disconnect = true;
+            const { progress } = await activate().catch(error => error);
+            assert.strictEqual(progress.jobResult, null);
+            assert.strictEqual(progress.observed, undefined);
+            assert.strictEqual(progress.fileTag, tags.get(path));
+            assert.deepEqual(operations.slice(operations.indexOf("StartUnit")), ["StartUnit"]);
+            state.active = true; // The manager completed the job while disconnected.
+            const current = await reconnect();
+            assert.strictEqual(current.activeState, "active");
+            assert.strictEqual(current.unitFileState, "enabled");
+            assert.deepEqual(operations, []);
+        });
+
+        for (const [method, enablement] of [["CleanUnit", "disabled"], ["StartUnit", "enabled"]]) {
+            QUnit.test(`ordinary retry after ${method} failure preserves the inactive timer`, async assert => {
+                state.fail = method;
+                await assert.rejects(activate(), error => error.progress.published && error.progress.observed.activeState === "inactive");
+                state.fail = undefined;
+                const current = await reconnect();
+                assert.strictEqual(current.unitFileState, enablement);
+                await assert.rejects(activate(), hasProblem("change-conflict"));
+                const retry = await replace(current.tag, rules);
+                assert.strictEqual(retry.activeState, "inactive");
+                assert.strictEqual(retry.unitFileState, enablement);
+                assert.strictEqual(retry.tag, current.tag);
+                assert.deepEqual(operations, []);
+            });
+        }
+
+        for (const method of ["CleanUnit", "DisableUnitFiles"]) {
+            QUnit.test(`interruption at ${method} after stop loses prior activation intent on refresh`, async assert => {
+                state.fail = method;
+                const tag = existing();
+                await assert.rejects(replace(tag), error => error.progress.stopResult === "done");
+                state.fail = undefined;
+                const current = await reconnect();
+                assert.strictEqual(current.activeState, "inactive");
+                assert.strictEqual(current.unitFileState, "enabled");
+                assert.strictEqual(current.tag, tag);
+                assert.deepEqual(current.rules, rules);
+                const retry = await replace(current.tag);
+                assert.deepEqual(retry.rules, replacement);
+                assert.strictEqual(retry.activeState, "inactive");
+                assert.strictEqual(retry.unitFileState, "enabled");
+                assert.false(operations.includes("StartUnit"));
+            });
+        }
+
+        QUnit.test("failed compatibility reload leaves the published timer ahead of systemd", async assert => {
+            state.failReload = 2;
+            await assert.rejects(activate(), at("upgrade"));
+            const file = await storage.loadTimer(units, saved.id);
+            assert.true(file.deferReactivation);
+            assert.false(state.content.includes("DeferReactivation=true"));
+            await assert.rejects(reconnect(), hasProblem("unsupported-task"));
+            await assert.rejects(activate(), hasProblem("unsupported-task"));
+            assert.strictEqual(tags.get(path), file.tag);
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("refresh after failed replacement reload blocks ordinary edits of stale state", async assert => {
+            state.failReload = 2;
+            const original = existing();
+            await assert.rejects(replace(original), at("verify-replaced"));
+            const file = await storage.loadTimer(units, saved.id);
+            assert.notStrictEqual(file.tag, original);
+            assert.deepEqual(file.rules, replacement);
+            await assert.rejects(reconnect(), hasProblem("unsupported-task"));
+            await assert.rejects(replace(file.tag), hasProblem("unsupported-task"));
+            assert.strictEqual(tags.get(path), file.tag);
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("completed deletion survives refresh after the final reload fails", async assert => {
+            state.failReload = 2;
+            const tag = existing();
+            await assert.rejects(remove(tag), at("verify-removed"));
+            assert.strictEqual(await reconnect(), null);
+            assert.strictEqual(await remove(tag), null);
+            assert.false(files.has(link));
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("an intentionally disabled timer stays disabled after refresh and editing", async assert => {
+            existing(false);
+            const current = await reconnect();
+            const result = await replace(current.tag);
+            assert.strictEqual(result.unitFileState, "disabled");
+            assert.strictEqual(result.activeState, "inactive");
+            assert.false(files.has(link));
+            assert.false(operations.includes("StartUnit"));
+        });
+
+        QUnit.test("fresh inspection compares the loaded calendar independently of file contents", async assert => {
+            const tag = existing();
+            await storage.inspectTimer(units, saved.id);
+            const edited = serializeTimer(service, replacement, true).content;
+            const newTag = open(path).replace(edited, tag);
+            assert.notStrictEqual(state.content, edited);
+            await assert.rejects(reconnect(), hasProblem("unsupported-task"));
+            await assert.rejects(remove(newTag), hasProblem("unsupported-task"));
+            assert.strictEqual(files.get(path), edited);
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("enablement creates only the expected persistent link", async assert => {
+            const result = await activate();
+            assert.strictEqual(result.unitFileState, "enabled");
+            assert.strictEqual(files.get(link), path);
+            assert.deepEqual(metadata.get(link), { type: "lnk", target: path });
+            assert.deepEqual(await units.bus.call(root, systemd + ".Manager", "GetUnitFileLinks", [name, false]), [[link]]);
+        });
+
+        for (const issue of ["additional link", "missing link", "wrong target"]) {
+            QUnit.todo(`reject ${issue} even if UnitFileState reports enabled`, async assert => {
+                const extra = dir + "/other.target.wants/" + name;
+                afterCall("EnableUnitFiles", ([, changes]) => {
+                    if (issue === "additional link") {
+                        files.set(extra, path);
+                        state.links = [link, extra];
+                        changes.push(["symlink", extra, path]);
+                    } else if (issue === "missing link") {
+                        files.delete(link);
+                        metadata.delete(link);
+                    } else {
+                        files.set(link, "/foreign");
+                        metadata.set(link, { type: "lnk", target: "/foreign" });
+                    }
+                });
+                await assert.rejects(activate(), "Reject conflicting enablement");
+                assert.false(operations.includes("StartUnit"), "Check links before starting");
+                if (issue === "additional link") assert.strictEqual(files.get(extra), path);
+            });
+        }
+
+        QUnit.todo("a dangling enablement link prevents first publication", async assert => {
+            files.set(link, path);
+            metadata.set(link, { type: "lnk", target: path });
+            await assert.rejects(activate());
+            assert.false(files.has(path), "Reject a dangling enablement link before publishing a timer");
+            assert.strictEqual(files.get(link), path);
+            assert.false(operations.includes("StartUnit"));
+        });
+
+        QUnit.test("an external link added after stop prevents broad disablement", async assert => {
+            const extra = dir + "/other.target.wants/" + name;
+            afterCall("CleanUnit", () => {
+                files.set(extra, path);
+                state.links = [link, extra];
+            });
+            const tag = existing();
+            await assert.rejects(remove(tag), at("disable"));
+            assert.false(operations.includes("DisableUnitFiles"));
+            assert.strictEqual(files.get(extra), path);
+            assert.strictEqual(tags.get(path), tag);
+        });
+
+        function editDuring(method) {
+            const tag = existing();
+            const external = serializeTimer(service, replacement, true).content;
+            afterCall(method, () => open(path).replace(external, tag));
+            return { tag, external };
+        }
+
+        for (const method of ["Subscribe", "CleanUnit"]) {
+            QUnit.test(`preserve an external edit during ${method} and refuse disablement`, async assert => {
+                const { tag, external } = editDuring(method);
+                // A loaded calendar mismatch or a stale tag must prevent deletion.
+                await assert.rejects(remove(tag), error => ["change-conflict", "unsupported-task"].includes(error.problem));
+                assert.strictEqual(files.get(path), external);
+                assert.notStrictEqual(tags.get(path), tag);
+                assert.false(operations.includes("DisableUnitFiles"));
+                assert.true(files.has(link));
+            });
+        }
+
+        QUnit.todo("a timer changed during subscription must not be stopped", async assert => {
+            const { tag } = editDuring("Subscribe");
+            await assert.rejects(remove(tag));
+            assert.false(operations.includes("StopUnit"), "Verify the original tag before stopping");
+        });
+
+        QUnit.test("external service change invalidates recovery even when the timer tag matches", async assert => {
+            state.fail = "StartUnit";
+            const { progress } = await activate().catch(error => error);
+            const unit = dir + "/" + service;
+            open(unit).replace(files.get(unit), tags.get(unit));
+            state.fail = undefined;
+            operations.length = 0;
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("change-conflict"));
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("independent valid tasks can start concurrently while duplicates are excluded", async assert => {
+            const other = await lifecycleFixture(assert);
+            const first = activate();
+            const second = storage.activateTimer(other.units, other.saved, rules);
+            await assert.rejects(activate(), hasProblem("task-busy"));
+            const results = await Promise.all([first, second]);
+            assert.deepEqual(results.map(timer => timer.activeState), ["active", "active"]);
+            assert.deepEqual(results.map(timer => timer.tag), [tags.get(path), tags.get(other.path)]);
+            assert.notStrictEqual(path, other.path);
+            assert.strictEqual(other.signals.size, 0);
+            assert.strictEqual(other.state.closeHandlers.size, 0);
+            assert.strictEqual(files.get(dir + "/" + other.service), serializeTask(task, created));
         });
     });
 });
