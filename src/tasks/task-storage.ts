@@ -3,13 +3,12 @@
 import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
-import { isValidCreated, reconstructTask, serializeTask, taskFormat, taskMarker, type Task } from "./tasks.js";
+import { isValidCreated, reconstructTask, serializeTask, serviceFilename, taskFormat, taskMarker, type Task } from "./tasks.js";
 
 const systemd = "org.freedesktop.systemd1";
 const manager = systemd + ".Manager";
 const root = "/org/freedesktop/systemd1";
 const properties = "org.freedesktop.DBus.Properties";
-const filename = /^cockpit-rsync-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.service$/;
 const timeoutPolicy = "/usr/lib/systemd/user/service.d/10-timeout-abort.conf";
 
 export type SavedTask = Task & { id: string; readonly created: string };
@@ -36,7 +35,7 @@ function taskError(problem: "invalid-task" | "unsupported-task" | "not-found" | 
 }
 
 function checkId(id: string) {
-    if (typeof id !== "string" || !filename.test(`cockpit-rsync-${id}.service`))
+    if (typeof id !== "string" || !serviceFilename.test(`cockpit-rsync-${id}.service`))
         throw taskError("invalid-task", "Invalid task ID");
 }
 
@@ -275,7 +274,7 @@ export async function listTasks(onVerified?: OnVerified): Promise<SaveTaskResult
         for (const [path] of files as [string, string][]) {
             if (!path.startsWith(directory + "/"))
                 continue;
-            const match = filename.exec(path.slice(directory.length + 1));
+            const match = serviceFilename.exec(path.slice(directory.length + 1));
             if (!match)
                 continue;
             if (!tasks.length)

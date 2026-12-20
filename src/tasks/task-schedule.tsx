@@ -21,19 +21,20 @@ import { PlusIcon } from '@patternfly/react-icons/dist/esm/icons/plus-icon.js';
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
 import { dateFormatLang } from 'timeformat';
+import { inRange, scheduleTime, scheduleWeekdays, type Schedule } from './timers.js';
 
 const _ = cockpit.gettext;
 
 export interface ScheduleRule {
     id: number;
-    frequency: "hourly" | "daily" | "weekly" | "monthly";
+    frequency: Schedule["frequency"];
     minute: number | "";
     day: number | "";
     weekdays: string[];
     time: string;
 }
 
-const weekdayLabels = () => ({
+const weekdayLabels = (): Record<string, string> => ({
     Mon: _("Monday"),
     Tue: _("Tuesday"),
     Wed: _("Wednesday"),
@@ -42,9 +43,6 @@ const weekdayLabels = () => ({
     Sat: _("Saturday"),
     Sun: _("Sunday"),
 });
-
-const inRange = (value: number | "", min: number, max: number): value is number =>
-    value !== "" && Number.isInteger(value) && value >= min && value <= max;
 
 function describeSchedule({ frequency, minute, time, weekdays, day }: ScheduleRule) {
     if (frequency === "hourly") {
@@ -55,19 +53,18 @@ function describeSchedule({ frequency, minute, time, weekdays, day }: ScheduleRu
         return cockpit.format(cockpit.ngettext("Every hour, $0 minute past the hour.", "Every hour, $0 minutes past the hour.", minute), minute);
     }
 
-    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time))
+    const at = scheduleTime(time);
+    if (!at)
         return;
-    const at = time.padStart(5, "0");
     if (frequency === "daily")
         return cockpit.format(_("Every day at $0."), at);
     if (frequency === "monthly" && inRange(day, 1, 31))
         return cockpit.format(_("On day $0 of every month at $1."), day, at);
-    if (frequency === "weekly" && weekdays.length) {
-        const days = Object.entries(weekdayLabels())
-                .filter(([code]) => weekdays.includes(code))
-                .map(([, label]) => label);
-        if (days.length === weekdays.length)
-            return cockpit.format(_("Every $0 at $1."), new Intl.ListFormat(dateFormatLang()).format(days), at);
+    if (frequency === "weekly") {
+        const days = scheduleWeekdays(weekdays);
+        const labels = weekdayLabels();
+        if (days)
+            return cockpit.format(_("Every $0 at $1."), new Intl.ListFormat(dateFormatLang()).format(days.map(day => labels[day])), at);
     }
 }
 

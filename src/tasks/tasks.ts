@@ -7,6 +7,7 @@ export interface Task extends PreviewRequest {
 }
 
 const executable = "/usr/bin/rsync";
+export const serviceFilename = /^cockpit-rsync-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.service$/;
 export const taskFormat = "2";
 export const taskMarker = "# Managed by cockpit-rsync. Format: ";
 const options = ["recursive", "times", "perms", "links"] as const;
