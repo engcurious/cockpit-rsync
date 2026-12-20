@@ -496,9 +496,11 @@ class TestApplication(testlib.MachineCase):
         items = '[role="menu"] [role="menuitem"]'
 
         def preview(name):
-            b.click(f'#app table[aria-label="Tasks"] td:last-child button[aria-label="Actions for {name}"]')
-            b.wait_count(items, 3)
-            b.wait_text('[role=menu] li:first-child [role=menuitem]', "Run now")
+            actions = f'#app table[aria-label="Tasks"] tr:contains("{name}") td:last-child'
+            b.wait_count(f'{actions} button:enabled:contains("Run now")', 1)
+            b.click(f'{actions} button[aria-label="Actions for {name}"]')
+            b.wait_count(items, 2)
+            b.wait_text('[role=menu] li:first-child [role=menuitem]', "Preview changes")
             b.wait_text('[role=menu] li:last-child [role=menuitem]', "Edit")
             b.click(f"{items}:contains('Preview changes')")
             b.wait_visible(dialog)

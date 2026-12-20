@@ -20,8 +20,8 @@ must be manually removed and recreated; they are not converted automatically.
 Tasks with unsupported or invalid services stay in the table without actions.
 Select the warning or error icon to see why. If the name cannot be verified,
 the table shows the service filename instead.
-Use a verified task's actions menu to preview it, choose **Edit**, or select
-**Run now** to synchronize immediately as the signed-in user. Cockpit checks
+Use a verified task's three-dot menu to preview changes or edit the task.
+Select **Run now** in its row to synchronize immediately as the signed-in user. Cockpit checks
 the saved configuration and directories again but does not run a preview.
 While a task runs, **Stop** asks systemd to terminate it. This does not undo
 transfers or remove the saved task. **Stopped** reflects a confirmed stop

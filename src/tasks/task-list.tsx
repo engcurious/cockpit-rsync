@@ -20,6 +20,8 @@ import { CheckCircleIcon } from '@patternfly/react-icons/dist/esm/icons/check-ci
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
 import { ExclamationCircleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon.js';
 import { ExclamationTriangleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon.js';
+import { PlayIcon } from '@patternfly/react-icons/dist/esm/icons/play-icon.js';
+import { StopIcon } from '@patternfly/react-icons/dist/esm/icons/stop-icon.js';
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
 import { ActionsColumn } from '@patternfly/react-table';
 
@@ -149,14 +151,35 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
 
     const actions = (task: SavedTask) => {
         const value = statuses[task.id];
-        if (value === "running" || value === "stopping")
-            return [{ title: _("Stop"), isDisabled: value === "stopping", onClick: () => execute(task, true) }];
+        const stop = value === "running" || value === "stopping";
+        const label = stop ? _("Stop") : _("Run now");
         const disabled = !canRun(value) || starting[task.id];
-        return [
-            { title: _("Run now"), isDisabled: disabled, onClick: () => execute(task, false) },
-            { title: _("Preview changes"), onClick: () => showPreview(task) },
-            { title: _("Edit"), isDisabled: disabled, onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) }
-        ];
+        return (
+            <Flex alignItems={{ default: "alignItemsCenter" }} flexWrap={{ md: "nowrap" }} spaceItems={{ default: "spaceItemsXs" }}>
+                <Button
+                    variant="secondary" size="sm" icon={stop ? <StopIcon /> : <PlayIcon />}
+                    aria-label={cockpit.format(_("$0: $1"), label, task.name)}
+                    isDisabled={stop ? value === "stopping" : disabled} onClick={() => execute(task, stop)}
+                >
+                    {label}
+                </Button>
+                {!stop &&
+                <ActionsColumn
+                    rowData={{ actionProps: { shouldFocusToggleOnSelect: true } }}
+                    actionsToggle={({ toggleRef, onToggle, isOpen }) => (
+                        <MenuToggle
+                            ref={toggleRef} variant="plain" icon={<EllipsisVIcon />}
+                            aria-label={cockpit.format(_("Actions for $0"), task.name)}
+                            onClick={onToggle} isExpanded={isOpen}
+                        />
+                    )}
+                    items={[
+                        { title: _("Preview changes"), onClick: () => showPreview(task) },
+                        { title: _("Edit"), isDisabled: disabled, onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) }
+                    ]}
+                />}
+            </Flex>
+        );
     };
 
     const saved = result && list ? list.find(task => task.id === result.id) : result;
@@ -199,22 +222,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                 { title: task.destination, props: wrap },
                                 { title: <time dateTime={task.created}>{dateTime(new Date(task.created))}</time> },
                                 { title: <span><TaskStatus value={statuses[task.id]} /></span>, props: { modifier: "nowrap" } },
-                                {
-                                    props: { isActionCell: true },
-                                    title: (
-                                        <ActionsColumn
-                                        rowData={{ actionProps: { shouldFocusToggleOnSelect: true } }}
-                                        actionsToggle={({ toggleRef, onToggle, isOpen }) => (
-                                            <MenuToggle
-                                                ref={toggleRef} variant="plain" icon={<EllipsisVIcon />}
-                                                aria-label={cockpit.format(_("Actions for $0"), task.name)}
-                                                onClick={onToggle} isExpanded={isOpen}
-                                            />
-                                        )}
-                                        items={actions(task)}
-                                        />
-                                    )
-                                }
+                                { title: actions(task), props: { hasAction: true, modifier: "fitContent" } }
                             ]
                     }))}
                 />}
