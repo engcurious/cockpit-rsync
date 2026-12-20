@@ -186,6 +186,42 @@ msgstr "Erstellt"
 msgid "Edit task"
 msgstr "Aufgabe bearbeiten"
 
+#: src/tasks/task-schedule.tsx:25
+msgid "Monday"
+msgstr "Montag"
+
+#: src/tasks/task-schedule.tsx:26
+msgid "Tuesday"
+msgstr "Dienstag"
+
+#: src/tasks/task-schedule.tsx:27
+msgid "Wednesday"
+msgstr "Mittwoch"
+
+#: src/tasks/task-schedule.tsx:28
+msgid "Thursday"
+msgstr "Donnerstag"
+
+#: src/tasks/task-schedule.tsx:29
+msgid "Friday"
+msgstr "Freitag"
+
+#: src/tasks/task-schedule.tsx:30
+msgid "Saturday"
+msgstr "Samstag"
+
+#: src/tasks/task-schedule.tsx:31
+msgid "Sunday"
+msgstr "Sonntag"
+
+#: src/tasks/task-schedule.tsx:87
+msgid "Days of the week"
+msgstr "Wochentage"
+
+#: src/tasks/task-schedule.tsx:102
+msgid "Select at least one day."
+msgstr "Wählen Sie mindestens einen Tag aus."
+
 #: src/tasks/task-form.tsx:298
 msgid "Save changes"
 msgstr "Änderungen speichern"
