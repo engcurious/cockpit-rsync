@@ -367,31 +367,37 @@ class TestApplication(testlib.MachineCase):
         self.assertIn(expected, m.execute(f"cat {files[0]}"))
 
         b.click("#app button:contains('Create task')")
-        b.set_input_text("#task-name", "Unverified")
+        b.set_input_text("#task-name", "Recovered")
         long_source = f"{root}/My  Photos 旅行 " + "x" * 160
         m.execute(f"mkdir '{long_source}'")
         self.addCleanup(m.execute, f"rmdir '{long_source}'")
         b.set_input_text("#task-source-0", long_source)
         b.set_input_text("#task-destination", f"{root}/dest")
-        b.eval_js("""(() => {
+        fail_verification = """persistent => {
             const dbus = cockpit.dbus;
+            let unit;
             cockpit.dbus = (...args) => {
                 const bus = dbus(...args);
                 if (args[0] === "org.freedesktop.systemd1") {
-                    cockpit.dbus = dbus;
+                    if (!persistent || unit)
+                        cockpit.dbus = dbus;
                     const call = bus.call.bind(bus);
-                    bus.call = (...params) => params[2] === "LoadUnit"
-                        ? Promise.reject(new Error("Verification failed")) : call(...params);
+                    bus.call = (...params) => {
+                        if (params[2] !== "LoadUnit" || (unit && params[3][0] !== unit))
+                            return call(...params);
+                        const message = unit ? "Discovery verification failed" : "Initial verification failed";
+                        unit = params[3][0];
+                        return Promise.reject(new Error(message));
+                    };
                 }
                 return bus;
             };
-        })()""")
+        }"""
+        b.eval_js(f"({fail_verification})(false)")
         b.click(submit)
-        b.wait_in_text("#app", "The task was saved but could not be verified.")
+        b.wait_in_text("#app", "Task Recovered saved.")
+        self.assertNotIn("could not be verified", b.text("#app"))
         b.wait_not_present(submit)
-        new_files = set(m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()) - set(files)
-        self.assertEqual(len(new_files), 1)
-        b.wait_in_text("#app", "Task ID: " + new_files.pop().split("cockpit-rsync-")[1].removesuffix(".service"))
         b.wait_count(rows, 2)
         source = f"{rows} td:nth-child(2):contains('Photos')"
         self.assertEqual(b.eval_js(f"ph_find({json.dumps(source)}).innerText"), long_source)
@@ -410,6 +416,20 @@ class TestApplication(testlib.MachineCase):
         b.wait_in_text("#app", f"Could not verify task {identifier}.")
         b.wait_count(rows, 2)
         self.assertNotIn("No tasks", b.text("#app"))
+
+        b.click("#app button:contains('Create task')")
+        b.set_input_text("#task-name", "Unverified")
+        b.set_input_text("#task-source-0", f"{root}/first")
+        b.set_input_text("#task-destination", f"{root}/dest")
+        b.eval_js(f"({fail_verification})(true)")
+        b.click(submit)
+        b.wait_in_text("#app", "The task was saved but could not be verified.")
+        feedback = b.text("#app")
+        self.assertIn("Discovery verification failed", feedback)
+        self.assertNotIn("Initial verification failed", feedback)
+        self.assertEqual(feedback.count("Task ID:"), 1)
+        self.assertEqual(feedback.count("Could not verify task "), 1)
+        self.assertIn(f"Could not verify task {identifier}.", feedback)
 
     def testTaskDiscoveryFailure(self):
         b = self.browser

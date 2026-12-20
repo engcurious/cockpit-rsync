@@ -46,6 +46,10 @@ msgid "The task was saved but could not be verified. Do not create it again."
 msgstr "Die Aufgabe wurde gespeichert, konnte aber nicht überprüft werden. Erstellen Sie sie nicht erneut."
 
 #: src/app.tsx
+msgid "The saved task was not found in the task list."
+msgstr "Die gespeicherte Aufgabe wurde in der Aufgabenliste nicht gefunden."
+
+#: src/app.tsx
 msgid "Task ID: $0"
 msgstr "Aufgaben-ID: $0"
 

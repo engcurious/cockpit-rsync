@@ -125,14 +125,14 @@ const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     }
 
     const tasks = list?.flatMap(task => "error" in task ? [] : [task]);
-    const saved = result && (list && !("error" in result) ? list.find(task => task.id === result.id) : result);
+    const saved = result && list ? list.find(task => task.id === result.id) : result;
     const wrap = { modifier: "breakWord", style: { whiteSpace: "pre-wrap" } } as const;
     return (
         <Stack hasGutter>
             {result && (!saved || "error" in saved) &&
             <Alert isInline isLiveRegion variant="warning" title={_("The task was saved but could not be verified. Do not create it again.")}>
                 <p>{cockpit.format(_("Task ID: $0"), result.id)}</p>
-                {saved?.error}
+                {saved ? saved.error : _("The saved task was not found in the task list.")}
             </Alert>}
             {saved && !("error" in saved) &&
             <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 saved."), saved.name)} />}
