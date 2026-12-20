@@ -9,23 +9,50 @@ import { Alert } from '@patternfly/react-core/dist/esm/components/Alert/index.js
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Card, CardHeader, CardTitle } from '@patternfly/react-core/dist/esm/components/Card/index.js';
 import { EmptyState, EmptyStateBody, EmptyStateFooter } from '@patternfly/react-core/dist/esm/components/EmptyState/index.js';
+import { Icon } from '@patternfly/react-core/dist/esm/components/Icon/index.js';
 import { MenuToggle } from '@patternfly/react-core/dist/esm/components/MenuToggle/index.js';
+import { Popover } from '@patternfly/react-core/dist/esm/components/Popover/index.js';
 import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { Bullseye } from '@patternfly/react-core/dist/esm/layouts/Bullseye/index.js';
+import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
+import { ExclamationCircleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon.js';
+import { ExclamationTriangleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon.js';
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
 import { ActionsColumn } from '@patternfly/react-table';
 
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
 import { useDialogs } from 'dialogs';
+import { dateTime } from 'timeformat';
 
 import { Preview } from '../rsync/preview.js';
 import type { PreviewRequest } from '../rsync/rsync.js';
-import { listTasks, type SaveTaskResult } from './task-storage.js';
+import { listTasks, type SaveTaskResult, type UnverifiedTask } from './task-storage.js';
 
 const _ = cockpit.gettext;
+
+const TaskProblem = ({ task }: { task: UnverifiedTask }) => {
+    const file = `cockpit-rsync-${task.id}.service`;
+    const warning = task.severity === "warning";
+    const title = warning ? _("Unsupported configuration") : _("Invalid configuration");
+    return (
+        <Flex flexWrap={{ default: "nowrap" }} spaceItems={{ default: "spaceItemsSm" }}>
+            <Popover
+                alertSeverityVariant={task.severity} alertSeverityScreenReaderText={warning ? _("Warning") : _("Error")}
+                headerContent={title} bodyContent={task.error} footerContent={task.name && file}
+                closeBtnAriaLabel={_("Close")} maxWidth="min(20rem, 66vw)"
+            >
+                <Button
+                    variant="plain" hasNoPadding aria-label={cockpit.format(_("$0: $1"), title, task.name ?? file)}
+                    icon={<Icon status={task.severity}>{warning ? <ExclamationTriangleIcon /> : <ExclamationCircleIcon />}</Icon>}
+                />
+            </Popover>
+            <span>{task.name ?? file}</span>
+        </Flex>
+    );
+};
 
 export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     const dialogs = useDialogs();
@@ -60,45 +87,48 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
             dialogs.show(<Preview request={{ sources, destination, recursive, times, perms, links }} />);
     };
 
-    const tasks = list?.flatMap(task => "error" in task ? [] : [task]);
     const saved = result && list ? list.find(task => task.id === result.id) : result;
     const wrap = { modifier: "breakWord", style: { whiteSpace: "pre-wrap" } } as const;
+    const unavailable = <span role="img" aria-label={_("Not available")}>&mdash;</span>;
     return (
         <Stack hasGutter>
             {result && (!saved || "error" in saved) &&
             <Alert isInline isLiveRegion variant="warning" title={_("The task was saved but could not be verified. Do not create it again.")}>
                 <p>{cockpit.format(_("Task ID: $0"), result.id)}</p>
-                {saved ? saved.error : _("The saved task was not found in the task list.")}
+                {!saved && _("The saved task was not found in the task list.")}
             </Alert>}
             {saved && !("error" in saved) &&
             <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 saved."), saved.name)} />}
             {!list && <Alert isInline variant="danger" title={_("Could not load tasks. Check your systemd user session and configuration directory.")} />}
-            {list?.map(task => "error" in task && task.id !== result?.id &&
-                <Alert key={task.id} isInline variant="warning" title={cockpit.format(_("Could not verify task $0."), task.id)}>
-                    {task.error}
-                </Alert>)}
             <Card isPlain>
                 <CardHeader actions={{ actions: create }}>
                     <CardTitle component="h2">{_("Tasks")}</CardTitle>
                 </CardHeader>
-                {tasks && tasks.length > 0 &&
+                {list && list.length > 0 &&
                 <ListingTable
                     aria-label={_("Tasks")}
                     variant="compact"
                     columns={[
-                        { title: _("Name"), header: true }, _("Source"), _("Destination"),
+                        { title: _("Name"), header: true }, _("Source"), _("Destination"), _("Created"),
                         { title: "", props: { screenReaderText: _("Actions") } }
                     ]}
-                    rows={tasks.map(task => ({
+                    rows={list.map(task => ({
                         props: { key: task.id },
-                        columns: [
-                            { title: task.name, props: wrap },
-                            { title: task.sources.join("\n"), props: wrap },
-                            { title: task.destination, props: wrap },
-                            {
-                                props: { isActionCell: true },
-                                title: (
-                                    <ActionsColumn
+                        columns: "error" in task
+                            ? [
+                                { title: <TaskProblem task={task} />, props: { modifier: "breakWord" } },
+                                unavailable, unavailable, unavailable,
+                                { title: "", props: { isActionCell: true } }
+                            ]
+                            : [
+                                { title: task.name, props: wrap },
+                                { title: task.sources.join("\n"), props: wrap },
+                                { title: task.destination, props: wrap },
+                                { title: <time dateTime={task.created}>{dateTime(new Date(task.created))}</time> },
+                                {
+                                    props: { isActionCell: true },
+                                    title: (
+                                        <ActionsColumn
                                         rowData={{ actionProps: { shouldFocusToggleOnSelect: true } }}
                                         actionsToggle={({ toggleRef, onToggle, isOpen }) => (
                                             <MenuToggle
@@ -111,10 +141,10 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                             { title: _("Preview changes"), onClick: () => showPreview(task) },
                                             { title: _("Edit"), onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) }
                                         ]}
-                                    />
-                                )
-                            }
-                        ]
+                                        />
+                                    )
+                                }
+                            ]
                     }))}
                 />}
             </Card>

@@ -8,8 +8,15 @@ elapsed time, changes detected and the total size of new and updated regular
 files (not transfer bytes). Totals cover all changes; the table shows the first
 100. **Create** saves a local task as a systemd user service without starting
 or enabling it. A preview is optional. The **Tasks** tab shows saved tasks
-with their ordered sources and destination. Use a task's actions menu to
-preview it or choose **Edit**. Previewing unsaved changes does not save them.
+with their ordered sources, destination and local creation date and time.
+Format 2 services store the host's UTC creation time in a `# Created:` comment
+that survives edits. Earlier development services lack this information and
+must be manually removed and recreated; they are not converted automatically.
+Tasks with unsupported or invalid services stay in the table without actions.
+Select the warning or error icon to see why. If the name cannot be verified,
+the table shows the service filename instead.
+Use a verified task's actions menu to preview it or choose **Edit**.
+Previewing unsaved changes does not save them.
 **Save changes** updates the existing service and reloads the systemd user
 manager without starting the task. Running tasks in Cockpit is not yet available.
 

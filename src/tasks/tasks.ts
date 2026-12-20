@@ -7,7 +7,8 @@ export interface Task extends PreviewRequest {
 }
 
 const executable = "/usr/bin/rsync";
-export const taskMarker = "# Managed by cockpit-rsync. Format: 1\n";
+export const taskFormat = "2";
+export const taskMarker = "# Managed by cockpit-rsync. Format: ";
 const options = ["recursive", "times", "perms", "links"] as const;
 const invalidText = /[\p{Cc}\p{Cs}]/u;
 
@@ -28,12 +29,24 @@ function taskArguments(task: Task): string[] {
     return [executable, ...options.filter(key => task[key]).map(key => "--" + key), "--", ...paths];
 }
 
-export function serializeTask(task: Task): string {
+export function isValidCreated(created: string): boolean {
+    const date = new Date(created);
+    return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(created) && Number.isFinite(date.getTime()) &&
+        date.toISOString() === created.replace("Z", ".000Z");
+}
+
+export function serializeTask(task: Task, created: string): string {
+    if (!isValidCreated(created))
+        throw new Error("Invalid task creation timestamp");
+
     // The ':' prefix disables environment expansion, but systemd still expands '%' specifiers.
     const args = taskArguments(task).map((arg, i) => i > 0 && arg.startsWith("/")
         ? `"${arg.replace(/["\\]/g, "\\$&")}"`
         : arg);
-    return `${taskMarker}[Unit]
+    return `${taskMarker}${taskFormat}
+# Created: ${created}
+
+[Unit]
 Description=${task.name.replace(/%/g, "%%")}
 
 [Service]

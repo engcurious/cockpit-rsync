@@ -3,7 +3,7 @@
 import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
-import { reconstructTask, serializeTask, taskMarker, type Task } from "./tasks.js";
+import { isValidCreated, reconstructTask, serializeTask, taskFormat, taskMarker, type Task } from "./tasks.js";
 
 const systemd = "org.freedesktop.systemd1";
 const manager = systemd + ".Manager";
@@ -12,9 +12,24 @@ const properties = "org.freedesktop.DBus.Properties";
 const filename = /^cockpit-rsync-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.service$/;
 const timeoutPolicy = "/usr/lib/systemd/user/service.d/10-timeout-abort.conf";
 
-type SavedTask = Task & { id: string };
-type UnverifiedTask = { id: string; error: string };
+type SavedTask = Task & { id: string; readonly created: string };
+export type UnverifiedTask = { id: string; error: string; severity: "warning" | "danger"; name?: string };
 export type SaveTaskResult = SavedTask | UnverifiedTask;
+
+class VerificationError extends Error {
+    details: Omit<UnverifiedTask, "id" | "error">;
+
+    constructor(message: string, details: VerificationError["details"] = { severity: "danger" }) {
+        super(message);
+        this.details = details;
+    }
+}
+
+function unverified(id: string, error: unknown): UnverifiedTask {
+    if (error instanceof VerificationError)
+        return { id, error: error.message, ...error.details };
+    return { id, severity: "danger", error: cockpit.gettext("Could not verify the service. Check the service file and its permissions.") };
+}
 
 function taskError(problem: "invalid-task" | "unsupported-task" | "not-found" | "change-conflict", message: string) {
     return Object.assign(new Error(message), { problem });
@@ -54,7 +69,8 @@ async function taskStorage(bus: cockpit.DBusClient) {
         cockpit.user(),
         bus.call(root, properties, "Get", [manager, "UnitPath"]),
     ]);
-    const directory = config.replace(/\/*\n$/, "") + "/systemd/user";
+    // Avoid a literal block-comment opener in the regex for xgettext's C scanner.
+    const directory = config.replace(/[/]*\n$/, "") + "/systemd/user";
     const paths = (unitPath as cockpit.Variant).v;
     if (!directory.startsWith("/") || !Array.isArray(paths) || !paths.includes(directory))
         throw new Error("User configuration directory is not in the systemd unit search path");
@@ -78,7 +94,7 @@ async function taskStorage(bus: cockpit.DBusClient) {
 async function checkMetadata(path: string, type: string, uid: number) {
     const info = await fsinfo(path, ["type", "uid", "mode"], { follow: false });
     if (info.type !== type || info.uid !== uid || info.mode === undefined || (info.mode & 0o022))
-        throw new Error(`Unsafe systemd ${type}: ${path}`);
+        throw new VerificationError(cockpit.gettext("The file type, owner or permissions are unsafe."));
 }
 
 async function readFile(path: string, uid: number) {
@@ -103,7 +119,7 @@ async function checkTimeoutPolicy() {
     });
     const lines = content.split("\n").filter(line => line && !line.startsWith("#"));
     if (lines.join("\n") !== "[Service]\nTimeoutStopFailureMode=abort")
-        throw new Error("Unsupported systemd timeout policy");
+        throw new VerificationError(cockpit.gettext("The systemd timeout policy is not supported."), { severity: "warning" });
 }
 
 async function readTask(storage: Awaited<ReturnType<typeof taskStorage>>, id: string, expected?: { content?: string; tag?: string }) {
@@ -114,8 +130,17 @@ async function readTask(storage: Awaited<ReturnType<typeof taskStorage>>, id: st
         throw taskError("change-conflict", "Task changed since it was opened");
     if (expected?.content !== undefined && content !== expected.content)
         throw new Error("Service changed during save");
-    if (!content.startsWith(taskMarker))
-        throw new Error("Not a managed cockpit-rsync service");
+    const [marker, timestamp] = content.split("\n", 2);
+    const format = marker.slice(taskMarker.length);
+    if (!marker.startsWith(taskMarker) || !/^\d+$/.test(format))
+        throw new VerificationError(cockpit.gettext("The cockpit-rsync format marker is missing or invalid."));
+    if (format !== taskFormat) {
+        const message = cockpit.gettext("This task uses format $0. Cockpit supports format $1. Recreate the task to manage it in Cockpit.");
+        throw new VerificationError(cockpit.format(message, format, taskFormat), { severity: "warning" });
+    }
+    const created = timestamp?.match(/^# Created: (.*)$/)?.[1];
+    if (!created || !isValidCreated(created))
+        throw new VerificationError(cockpit.gettext("The creation timestamp is missing or invalid."));
 
     const [object] = await storage.bus.call(root, manager, "LoadUnit", [name]);
     if (typeof object !== "string")
@@ -127,10 +152,12 @@ async function readTask(storage: Awaited<ReturnType<typeof taskStorage>>, id: st
     if (unit.Id.v !== name || unit.FragmentPath.v !== path || unit.LoadState.v !== "loaded")
         throw new Error("Unexpected systemd service location or load state");
     if (unit.NeedDaemonReload.v !== false)
-        throw new Error("Systemd configuration needs reloading");
+        throw new VerificationError(cockpit.gettext("The loaded systemd configuration is out of date."));
     const overrides = unit.DropInPaths.v;
-    if (!Array.isArray(overrides) || overrides.some(file => file !== timeoutPolicy))
-        throw new Error("Unsupported systemd overrides");
+    if (!Array.isArray(overrides))
+        throw new Error("Invalid systemd overrides");
+    if (overrides.some(file => file !== timeoutPolicy))
+        throw new VerificationError(cockpit.gettext("The service has unsupported systemd overrides."), { severity: "warning" });
     if (overrides.length)
         await storage.checkPolicy(expected?.content !== undefined);
 
@@ -139,9 +166,10 @@ async function readTask(storage: Awaited<ReturnType<typeof taskStorage>>, id: st
     if (typeof Description !== "string" || typeof Type !== "string")
         throw new Error("Invalid systemd service properties");
     const task = reconstructTask({ Description, Type, ExecStartEx: service.ExecStartEx.v });
-    if (serializeTask(task) !== content)
-        throw new Error("Service definition differs from the supported task format");
-    return { task: { id, ...task }, tag };
+    if (serializeTask(task, created) !== content)
+        throw new VerificationError(cockpit.gettext("The service differs from the configuration generated by cockpit-rsync. Editing could discard settings."),
+                                    { severity: "warning", name: task.name });
+    return { task: { id, created, ...task }, tag };
 }
 
 function errorMessage(error: unknown) {
@@ -184,22 +212,23 @@ export async function updateTask(id: string, tag: cockpit.FileTag, task: Task): 
 }
 
 async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<SaveTaskResult> {
-    let content: string;
-    try {
-        content = serializeTask(task);
-        await validateDirectories(task);
-    } catch (error) {
-        throw taskError("invalid-task", errorMessage(error));
-    }
     const bus = cockpit.dbus(systemd, { bus: "session" });
     try {
         const storage = await taskStorage(bus);
         const { directory, uid } = storage;
+        const created = tag === "-"
+            ? (await cockpit.spawn(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], { err: "message" })).trim()
+            : (await readForEdit(storage, id, { tag })).task.created;
+        let content: string;
+        try {
+            content = serializeTask(task, created);
+            await validateDirectories(task);
+        } catch (error) {
+            throw taskError("invalid-task", errorMessage(error));
+        }
         if (tag === "-") {
             await cockpit.spawn(["mkdir", "-p", "--", directory], { err: "message" });
             await checkMetadata(directory, "dir", uid);
-        } else {
-            await readForEdit(storage, id, { tag });
         }
         const file = cockpit.file(`${directory}/cockpit-rsync-${id}.service`);
         try {
@@ -214,7 +243,7 @@ async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<S
                 await bus.call(root, manager, "Reload", []);
             return (await readTask(storage, id, { content })).task;
         } catch (error) {
-            return { id, error: errorMessage(error) };
+            return unverified(id, error);
         }
     } finally {
         bus.close();
@@ -239,7 +268,7 @@ export async function listTasks(): Promise<(SavedTask | UnverifiedTask)[]> {
             try {
                 tasks.push((await readTask(storage, match[1])).task);
             } catch (error) {
-                tasks.push({ id: match[1], error: errorMessage(error) });
+                tasks.push(unverified(match[1], error));
             }
         }
         return tasks;

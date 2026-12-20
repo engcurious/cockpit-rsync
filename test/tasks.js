@@ -4,6 +4,7 @@ import QUnit from "qunit";
 import { reconstructTask, serializeTask } from "../src/tasks/tasks.ts";
 
 const rsync = "/usr/bin/rsync";
+const created = "2024-02-29T01:13:42Z";
 const argv = [rsync, "--recursive", "--times", "--", "/src/", "/dest"];
 const command = (args, flags = ["no-env-expand"]) => [rsync, args, flags, 0, 0, 0, 0, 0, 0, 0];
 const service = {
@@ -23,7 +24,7 @@ QUnit.test("directory options round-trip in canonical order", assert => {
         if (links) args.push("--links");
         const task = reconstructTask({ ...service, ExecStartEx: [command([...args, "--", "/src/", "/dest"])] });
         assert.deepEqual(task, { name: "Daily backup", sources: ["/src/"], destination: "/dest", recursive: true, times, perms, links });
-        assert.true(serializeTask(task).endsWith(`ExecStart=:${args.join(" ")} -- "/src/" "/dest"\n`));
+        assert.true(serializeTask(task, created).endsWith(`ExecStart=:${args.join(" ")} -- "/src/" "/dest"\n`));
     }
 });
 
@@ -38,7 +39,9 @@ QUnit.test("regenerate the captured systemd service exactly", assert => {
     });
     assert.deepEqual(task.sources, sources);
     assert.strictEqual(task.destination, destination);
-    assert.strictEqual(serializeTask(task), `# Managed by cockpit-rsync. Format: 1
+    assert.strictEqual(serializeTask(task, created), `# Managed by cockpit-rsync. Format: 2
+# Created: 2024-02-29T01:13:42Z
+
 [Unit]
 Description=Daily 100%% %%h 旅行
 
@@ -51,10 +54,10 @@ ExecStart=:/usr/bin/rsync --recursive --times --perms --links -- "/tmp/cr-lab.eC
 QUnit.test("quote literal paths and reject invalid form values", assert => {
     const task = reconstructTask(service);
     task.sources = [`/O'Brien "D"/`, "/-a\\b $HOME"];
-    assert.true(serializeTask(task).endsWith(` -- "/O'Brien \\"D\\"/" "/-a\\\\b $HOME" "/dest"\n`));
+    assert.true(serializeTask(task, created).endsWith(` -- "/O'Brien \\"D\\"/" "/-a\\\\b $HOME" "/dest"\n`));
     for (const invalid of [{ name: "a\nType=x" }, { name: "a\\" }, { sources: [] }, { destination: "relative" },
         { sources: ["/a\0b"] }, { recursive: false }])
-        assert.throws(() => serializeTask({ ...task, ...invalid }));
+        assert.throws(() => serializeTask({ ...task, ...invalid }, created));
 });
 
 QUnit.test("reject unsupported service commands without dropping arguments", assert => {

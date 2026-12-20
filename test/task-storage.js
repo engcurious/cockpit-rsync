@@ -6,6 +6,10 @@ import QUnit from "qunit";
 import { serializeTask } from "../src/tasks/tasks.ts";
 
 const dir = "/xdg/systemd/user";
+const created = "2024-02-29T01:13:42Z";
+let hostTime;
+let mode;
+let overrides;
 const task = {
     name: "Photos 100%",
     sources: ["/My Photos/", "/旅行"],
@@ -33,7 +37,9 @@ const cockpit = {
     user: () => ({ id: 1001 }),
     message: String,
     gettext: String,
+    format: (text, ...args) => text.replace(/\$(\d)/g, (_, i) => args[i]),
     spawn([program, option, , ...paths]) {
+        if (program === "date" && option === "-u") return hostTime + "\n";
         if (program === "systemd-path") return "/xdg\n";
         if (program === "realpath" && option === "-m") return dir + "\n";
         if (program === "realpath") return new TextEncoder().encode(paths.map(p => resolve(p)).join("\0") + "\0");
@@ -63,7 +69,7 @@ export function fsinfo(path, attrs, options) {
         throw new Error("Unexpected symlink traversal");
     if (!files.has(path))
         throw Object.assign(new Error("Missing file"), { problem: "not-found" });
-    return { type: path === dir ? "dir" : "reg", uid: path === policy ? 0 : 1001, mode: 0o755 };
+    return { type: path === dir ? "dir" : "reg", uid: path === policy ? 0 : 1001, mode: path === dir ? 0o755 : mode };
 }
 
 function call(path, iface, method, [arg]) {
@@ -79,7 +85,7 @@ function call(path, iface, method, [arg]) {
             FragmentPath: { v: `${dir}/${path}` },
             LoadState: { v: "loaded" },
             NeedDaemonReload: { v: false },
-            DropInPaths: { v: files.has(policy) ? [policy] : [] },
+            DropInPaths: { v: files.has(policy) ? [policy] : overrides },
             Description: { v: loaded.name },
         }
         : { Type: { v: "oneshot" }, ExecStartEx: { v: [[args[0], args, ["no-env-expand"], 0, 0, 0, 0, 0, 0, 0]] } }];
@@ -106,6 +112,9 @@ QUnit.module("task storage", hooks => {
         files.clear();
         tags.clear();
         loaded = task;
+        hostTime = created;
+        mode = 0o644;
+        overrides = [];
         cockpit.dbus = () => ({ call, close() {} });
     });
 
@@ -113,8 +122,8 @@ QUnit.module("task storage", hooks => {
         assert.deepEqual(await storage.listTasks(), []);
         assert.false(files.has(dir));
         const saved = await storage.createTask(task);
-        assert.deepEqual(saved, { ...task, id: saved.id });
-        const content = serializeTask(task);
+        assert.deepEqual(saved, { ...task, id: saved.id, created });
+        const content = serializeTask(task, created);
         assert.strictEqual(files.get(`${dir}/cockpit-rsync-${saved.id}.service`), content);
         const id = crypto.randomUUID();
         files.set(`${dir}/cockpit-rsync-${id}.service`, content + "RemainAfterExit=yes\n");
@@ -122,8 +131,44 @@ QUnit.module("task storage", hooks => {
         const [valid, unsupported, extra] = await storage.listTasks();
         assert.deepEqual(valid, saved);
         assert.strictEqual(unsupported.id, id);
-        assert.ok(unsupported.error);
+        assert.strictEqual(unsupported.severity, "warning");
+        assert.strictEqual(unsupported.name, task.name);
+        assert.notOk("sources" in unsupported);
         assert.strictEqual(extra, undefined);
+    });
+
+    QUnit.test("bad headers stay visible without loading or interpreting the service", async assert => {
+        files.set(dir, null);
+        const marker = "# Managed by cockpit-rsync. Format: ";
+        const headers = [marker + "1", marker + "3", "[Unit]", marker + "x", marker + "2",
+            marker + "2\n# Created: 2023-02-29T01:13:42Z"];
+        const ids = headers.map(() => crypto.randomUUID());
+        headers.forEach((header, i) => files.set(`${dir}/cockpit-rsync-${ids[i]}.service`, header + "\n[Unit]\nDescription=Ignored\n"));
+        cockpit.dbus = () => ({
+            call(...params) {
+                assert.notStrictEqual(params[2], "LoadUnit");
+                return call(...params);
+            },
+            close() {},
+        });
+        const list = await storage.listTasks();
+        assert.deepEqual(list.map(t => t.id), ids);
+        assert.deepEqual(list.map(t => t.severity), ["warning", "warning", "danger", "danger", "danger", "danger"]);
+        assert.true(list[0].error.includes("format 1"));
+        assert.true(list.every(t => !t.name && !t.sources && !t.created));
+    });
+
+    QUnit.test("overrides are warnings, unsafe permissions are errors, neither permits edits", async assert => {
+        const { id } = await storage.createTask(task);
+        const { tag } = await storage.loadTask(id);
+        overrides = ["/etc/systemd/user/service.d/custom.conf"];
+        for (const severity of ["warning", "danger"]) {
+            const [entry] = await storage.listTasks();
+            assert.strictEqual(entry.severity, severity);
+            await assert.rejects(storage.updateTask(id, tag, edited), hasProblem("unsupported-task"));
+            assert.strictEqual(files.get(`${dir}/cockpit-rsync-${id}.service`), serializeTask(task, created));
+            mode = 0o666;
+        }
     });
 
     QUnit.test("discovery failure rejects; failed verification preserves the published identity", async assert => {
@@ -136,26 +181,28 @@ QUnit.module("task storage", hooks => {
         });
         await assert.rejects(storage.listTasks(), /Manager unavailable/);
         const saved = await storage.createTask(task);
-        assert.strictEqual(saved.error, "Manager unavailable");
+        assert.strictEqual(saved.severity, "danger");
+        assert.notEqual(saved.error, "Manager unavailable");
         assert.true(files.has(`${dir}/cockpit-rsync-${saved.id}.service`));
     });
 
     QUnit.test("a distribution policy is accepted by content, not just filename", async assert => {
         files.set(policy, "# Fedora\n[Service]\nTimeoutStopFailureMode=abort\n");
         const saved = await storage.createTask(task);
-        assert.deepEqual(saved, { ...task, id: saved.id });
+        assert.deepEqual(saved, { ...task, id: saved.id, created });
         const { tag } = await storage.loadTask(saved.id);
         files.set(policy, files.get(policy) + "RemainAfterExit=yes\n");
         await assert.rejects(storage.updateTask(saved.id, tag, edited), hasProblem("unsupported-task"));
         const [unsupported] = await storage.listTasks();
         assert.strictEqual(unsupported.id, saved.id);
-        assert.ok(unsupported.error);
+        assert.strictEqual(unsupported.severity, "warning");
     });
 
     QUnit.test("edit preserves identity and waits for the user manager to reload before verifying", async assert => {
         const saved = await storage.createTask(task);
         const path = `${dir}/cockpit-rsync-${saved.id}.service`;
         const original = await storage.loadTask(saved.id);
+        hostTime = "2026-12-20T11:00:00Z";
         assert.deepEqual(original, { task: saved, tag: tags.get(path) });
         cockpit.dbus = (name, options) => {
             assert.strictEqual(options.bus, "session");
@@ -163,7 +210,7 @@ QUnit.module("task storage", hooks => {
                 async call(...params) {
                     if (params[2] !== "Reload") return call(...params);
                     assert.deepEqual(params, ["/org/freedesktop/systemd1", name + ".Manager", "Reload", []]);
-                    assert.strictEqual(files.get(path), serializeTask(edited));
+                    assert.strictEqual(files.get(path), serializeTask(edited, created));
                     await new Promise(resolve => setTimeout(resolve, 0));
                     loaded = edited;
                     return [];
@@ -171,8 +218,8 @@ QUnit.module("task storage", hooks => {
                 close() {},
             };
         };
-        const updated = await storage.updateTask(saved.id, original.tag, edited);
-        assert.deepEqual(updated, { ...edited, id: saved.id });
+        const updated = await storage.updateTask(saved.id, original.tag, { ...edited, created: hostTime });
+        assert.deepEqual(updated, { ...edited, id: saved.id, created });
         assert.deepEqual(await storage.listTasks(), [updated]);
         assert.notStrictEqual((await storage.loadTask(saved.id)).tag, original.tag);
         await assert.rejects(storage.updateTask(saved.id, original.tag, task), hasProblem("change-conflict"));
@@ -190,11 +237,14 @@ QUnit.module("task storage", hooks => {
             await assert.rejects(storage.updateTask(id, bad, edited), hasProblem("invalid-task"));
         for (const bad of [{ name: "" }, { recursive: false }, { destination: "/旅行/sub" }])
             await assert.rejects(storage.updateTask(id, tag, { ...edited, ...bad }), hasProblem("invalid-task"));
-        assert.strictEqual(files.get(path), serializeTask(task));
+        const content = serializeTask(task, created);
+        assert.strictEqual(files.get(path), content);
         tags.delete(path);
         await assert.rejects(storage.loadTask(id), hasProblem("unsupported-task"));
         tags.set(path, tag);
-        for (const invalid of ["[Service]\n", serializeTask(task) + "RemainAfterExit=yes\n"]) {
+        for (const invalid of ["[Service]\n", content + "RemainAfterExit=yes\n",
+            content.replace(`# Created: ${created}\n`, ""), content.replace(created, "2023-02-29T01:13:42Z"),
+            content.replace(created, "2024-02-29T25:00:00Z"), content.replace(created, "2024-02-29T01:13:42+00:00")]) {
             files.set(path, invalid);
             await assert.rejects(storage.loadTask(id), hasProblem("unsupported-task"));
             await assert.rejects(storage.updateTask(id, tag, edited), hasProblem("unsupported-task"));
@@ -229,7 +279,7 @@ QUnit.module("task storage", hooks => {
                 });
                 await assert.rejects(storage.updateTask(id, tag, edited), hasProblem(problem));
                 assert.strictEqual(attempts, 1);
-                assert.strictEqual(files.get(path), problem === "not-found" ? undefined : serializeTask(task));
+                assert.strictEqual(files.get(path), problem === "not-found" ? undefined : serializeTask(task, created));
             }
         } finally {
             cockpit.file = open;
@@ -241,7 +291,7 @@ QUnit.module("task storage", hooks => {
         const path = `${dir}/cockpit-rsync-${id}.service`;
         const { tag } = await storage.loadTask(id);
         for (const failReload of [true, false]) {
-            files.set(path, serializeTask(task));
+            files.set(path, serializeTask(task, created));
             tags.set(path, tag);
             cockpit.dbus = () => ({
                 call(...params) {
@@ -253,8 +303,8 @@ QUnit.module("task storage", hooks => {
             });
             const result = await storage.updateTask(id, tag, edited);
             assert.strictEqual(result.id, id);
-            assert.true(result.error.includes(failReload ? "Reload failed" : "differs"));
-            assert.strictEqual(files.get(path), serializeTask(edited));
+            assert.strictEqual(result.severity, failReload ? "danger" : "warning");
+            assert.strictEqual(files.get(path), serializeTask(edited, created));
         }
     });
 });

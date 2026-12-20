@@ -364,7 +364,15 @@ class TestApplication(testlib.MachineCase):
         files = m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()
         self.assertEqual(len(files), 1)
         expected = f'ExecStart=:/usr/bin/rsync --recursive --links -- "{root}/first/" "{root}/second" "{root}/dest/"'
-        self.assertIn(expected, m.execute(f"cat {files[0]}"))
+        content = m.execute(f"cat {files[0]}")
+        self.assertIn(expected, content)
+        created = content.splitlines()[1].removeprefix("# Created: ")
+        self.assertRegex(created, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        cell = f"{rows} td:nth-child(4) time"
+        b.wait_attr(cell, "datetime", created)
+        formatted = b.eval_js(f"""new Intl.DateTimeFormat(cockpit.language.replace('_', '-'),
+            {{dateStyle: 'medium', timeStyle: 'short'}}).format(new Date('{created}'))""")
+        b.wait_text(cell, formatted)
 
         b.click("#app button:contains('Create task')")
         b.set_input_text("#task-name", "Recovered")
@@ -413,8 +421,12 @@ class TestApplication(testlib.MachineCase):
         path = f"{directory}/cockpit-rsync-{identifier}.service"
         m.execute(f"cp -p {files[0]} {path}; echo RemainAfterExit=yes >> {path}")
         b.click('#app [role=tab]:contains("Tasks")')
-        b.wait_in_text("#app", f"Could not verify task {identifier}.")
-        b.wait_count(rows, 2)
+        b.wait_count(rows, 3)
+        b.wait_count(f'{rows} button[aria-label^="Actions for"]', 2)
+        b.click(f'{rows} button[aria-label="Unsupported configuration: Daily backup"]')
+        b.wait_in_text("[role=dialog]", f"cockpit-rsync-{identifier}.service")
+        b.key("Escape")
+        b.wait_not_present("[role=dialog]")
         self.assertNotIn("No tasks", b.text("#app"))
 
         b.click("#app button:contains('Create task')")
@@ -425,11 +437,38 @@ class TestApplication(testlib.MachineCase):
         b.click(submit)
         b.wait_in_text("#app", "The task was saved but could not be verified.")
         feedback = b.text("#app")
-        self.assertIn("Discovery verification failed", feedback)
+        self.assertNotIn("Discovery verification failed", feedback)
         self.assertNotIn("Initial verification failed", feedback)
         self.assertEqual(feedback.count("Task ID:"), 1)
-        self.assertEqual(feedback.count("Could not verify task "), 1)
-        self.assertIn(f"Could not verify task {identifier}.", feedback)
+        b.wait_count(rows, 4)
+        b.wait_count(f'{rows} button[aria-label^="Invalid configuration:"]', 1)
+        b.wait_count("#app .pf-v6-c-alert", 1)
+
+    def testUnverifiedTasks(self):
+        b = self.browser
+        m = self.machine
+        self.restore_dir("/home/admin/.config")
+        directory = "/home/admin/.config/systemd/user"
+        legacy, invalid = [f"cockpit-rsync-{uuid.uuid4()}.service" for _ in range(2)]
+        m.execute(f"install -d -o admin -g admin {directory}; "
+                  f"echo '# Managed by cockpit-rsync. Format: 1' > {directory}/{legacy}; "
+                  f"echo '# Managed by cockpit-rsync. Format: 2' > {directory}/{invalid}; "
+                  f"chown admin {directory}/{legacy} {directory}/{invalid}")
+        self.login_and_go("/rsync", superuser=False)
+        b.wait_count("#app table tbody tr", 2)
+        b.wait_count('#app table [aria-label="Not available"]', 6)
+        b.wait_not_present('#app table td button, #app .pf-v6-c-alert')
+        self.assertNotIn("No tasks", b.text("#app"))
+        for title, file, key, reason in (("Unsupported configuration", legacy, "Enter", "format 1"),
+                                         ("Invalid configuration", invalid, "Space", "creation timestamp")):
+            button = f'#app table button[aria-label="{title}: {file}"]'
+            b.focus(button)
+            b.key(key)
+            b.wait_in_text("[role=dialog]", reason)
+            b.wait_visible("[role=dialog] button:focus")
+            b.key("Escape")
+            b.wait_not_present("[role=dialog]")
+            b.wait_visible(f"{button}:focus")
 
     def testSavedTaskPreview(self):
         b = self.browser
@@ -468,6 +507,8 @@ class TestApplication(testlib.MachineCase):
             preview(name)
             b.click(f"{dialog} button:contains('Rsync command')")
             b.wait_in_text(f"{dialog} code:contains('--dry-run')", f"--recursive {args} {root}/dest/")
+            created = b.attr(f'#app tr:contains("{name}") time', "datetime")
+            self.assertNotIn(created, b.text(f"{dialog} code:contains('--dry-run')"))
             b.click(f"{dialog} button:contains('Close')")
             b.wait_not_present(dialog)
             b.wait_visible(f'#app button[aria-label="Actions for {name}"]:focus')
@@ -538,7 +579,9 @@ class TestApplication(testlib.MachineCase):
         b.wait_in_text("#app", "Task Updated saved.")
         b.wait_in_text("#app table", "Updated")
         self.assertEqual(m.execute(f"ls {directory}/cockpit-rsync-*.service").strip(), path)
-        self.assertIn("--recursive --times --perms --links", m.execute(f"cat {path}"))
+        updated = m.execute(f"cat {path}")
+        self.assertIn("--recursive --times --perms --links", updated)
+        self.assertEqual(updated.splitlines()[1], original.splitlines()[1])
         b.go(url)
         b.wait_val("#task-name", "Updated")
         b.set_input_text("#task-name", "Unsaved")
