@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from src import connections
+from src.connections import connections
 
 CONFIG = {"name": "Home NAS", "type": "ssh", "host": "nas_alias", "authentication": "config"}
 EMPTY = {"connections": [], "errors": []}

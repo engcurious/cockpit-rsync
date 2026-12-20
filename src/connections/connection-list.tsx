@@ -20,7 +20,7 @@ import { ActionsColumn } from '@patternfly/react-table';
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
 
-import { ConnectionFormPage } from './add-connection.jsx';
+import { ConnectionFormPage } from './connection-form.jsx';
 import { listConnections, type Connection, type ConnectionList, type SaveConnectionResult } from './connections.js';
 
 const _ = cockpit.gettext;

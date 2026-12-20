@@ -13,12 +13,12 @@ import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import cockpit from 'cockpit';
 import { usePageLocation } from 'hooks';
 
-import { ConnectionFormPage } from './add-connection.jsx';
-import { Connections, EditConnection } from './connection-list.jsx';
-import type { SaveConnectionResult } from './connections.js';
-import { CreateTaskPage } from './create-task.jsx';
-import { Tasks } from './task-list.jsx';
-import type { SaveTaskResult } from './task-storage.js';
+import { ConnectionFormPage } from './connections/connection-form.jsx';
+import { Connections, EditConnection } from './connections/connection-list.jsx';
+import type { SaveConnectionResult } from './connections/connections.js';
+import { CreateTaskPage } from './tasks/create-task.jsx';
+import { Tasks } from './tasks/task-list.jsx';
+import type { SaveTaskResult } from './tasks/task-storage.js';
 
 const _ = cockpit.gettext;
 

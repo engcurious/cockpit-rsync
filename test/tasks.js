@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 import QUnit from "qunit";
-import { reconstructTask, serializeTask } from "../src/tasks.ts";
+import { reconstructTask, serializeTask } from "../src/tasks/tasks.ts";
 
 const rsync = "/usr/bin/rsync";
 const argv = [rsync, "--recursive", "--times", "--", "/src/", "/dest"];

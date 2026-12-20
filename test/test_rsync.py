@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src import rsync
+from src.rsync import rsync
 
 
 class TestPreview(unittest.TestCase):

@@ -23,7 +23,7 @@ import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
 import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
-import { Preview } from './preview.js';
+import { Preview } from '../rsync/preview.js';
 import { createTask, type SaveTaskResult } from './task-storage.js';
 import { isValidTaskName, isValidTaskPath } from './tasks.js';
 

@@ -12,523 +12,543 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20 src/app.tsx:62 src/app.tsx:69 src/manifest.json:0
+#: src/index.html:20 src/app.tsx:69 src/app.tsx:76 src/manifest.json:0
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:5
 msgid "rsync"
 msgstr "rsync"
 
-#: src/app.tsx:71
+#: src/app.tsx:78 src/tasks/create-task.tsx:276 src/tasks/task-list.tsx:70
+#: src/tasks/task-list.tsx:74
 msgid "Tasks"
 msgstr "Aufgaben"
 
-#: src/app.tsx:72
+#: src/tasks/task-list.tsx:42
 msgid "No tasks"
 msgstr "Keine Aufgaben"
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:37
 msgid "Loading tasks"
 msgstr "Aufgaben werden geladen"
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:63
 msgid "Could not load tasks. Check your systemd user session and configuration directory."
 msgstr "Aufgaben konnten nicht geladen werden. Prüfen Sie Ihre systemd-Benutzersitzung und Ihr Konfigurationsverzeichnis."
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:65
 msgid "Could not verify task $0."
 msgstr "Aufgabe $0 konnte nicht überprüft werden."
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:62
 msgid "Task $0 saved."
 msgstr "Aufgabe $0 wurde gespeichert."
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:57
 msgid "The task was saved but could not be verified. Do not create it again."
 msgstr "Die Aufgabe wurde gespeichert, konnte aber nicht überprüft werden. Erstellen Sie sie nicht erneut."
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:59
 msgid "The saved task was not found in the task list."
 msgstr "Die gespeicherte Aufgabe wurde in der Aufgabenliste nicht gefunden."
 
-#: src/app.tsx
+#: src/tasks/task-list.tsx:58
 msgid "Task ID: $0"
 msgstr "Aufgaben-ID: $0"
 
-#: src/app.tsx:74
+#: src/tasks/task-list.tsx:44
 msgid "Create a task to synchronize files from one or more sources to a destination."
 msgstr "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen mit einem Ziel zu synchronisieren."
 
-#: src/app.tsx:77
+#: src/tasks/create-task.tsx:277 src/tasks/create-task.tsx:281
+#: src/tasks/task-list.tsx:39
 msgid "Create task"
 msgstr "Aufgabe erstellen"
 
-#: src/app.tsx:81 src/app.tsx:118 src/app.tsx:162 src/app.tsx:166
-#: src/add-connection.tsx:89
+#: src/app.tsx:81 src/connections/connection-form.tsx:89
+#: src/connections/connection-list.tsx:56
+#: src/connections/connection-list.tsx:100
+#: src/connections/connection-list.tsx:104
 msgid "Connections"
 msgstr "Verbindungen"
 
-#: src/app.tsx:112 src/app.tsx:127
+#: src/connections/connection-list.tsx:50
+#: src/connections/connection-list.tsx:65
 msgid "Loading connections"
 msgstr "Verbindungen werden geladen"
 
-#: src/app.tsx:117
+#: src/connections/connection-list.tsx:55
 msgid "This connection does not exist or could not be loaded."
 msgstr "Diese Verbindung existiert nicht oder konnte nicht geladen werden."
 
-#: src/app.tsx:131 src/add-connection.tsx:25 src/add-connection.tsx:185
+#: src/connections/connection-form.tsx:25
+#: src/connections/connection-form.tsx:185
+#: src/connections/connection-list.tsx:69
 msgid "Add connection"
 msgstr "Verbindung hinzufügen"
 
-#: src/app.tsx:139
+#: src/connections/connection-list.tsx:77
 msgid "No connections"
 msgstr "Keine Verbindungen"
 
-#: src/app.tsx:141
+#: src/connections/connection-list.tsx:79
 msgid "Add a connection to a remote machine to use it in synchronization tasks."
 msgstr "Fügen Sie eine Verbindung zu einem entfernten Rechner hinzu, um sie für Synchronisierungsaufgaben zu verwenden."
 
-#: src/app.tsx:151
+#: src/connections/connection-list.tsx:89
 msgid "The connection was saved but could not be verified. Check the list before adding it again."
 msgstr "Die Verbindung wurde gespeichert, konnte aber nicht überprüft werden. Prüfen Sie die Liste, bevor Sie sie erneut hinzufügen."
 
-#: src/app.tsx:153
+#: src/connections/connection-list.tsx:91
 msgid "The connection was saved, but its temporary file could not be removed."
 msgstr "Die Verbindung wurde gespeichert, aber die temporäre Datei konnte nicht entfernt werden."
 
-#: src/app.tsx:155
+#: src/connections/connection-list.tsx:93
 msgid "The connection was saved, but it may not survive a system crash."
 msgstr "Die Verbindung wurde gespeichert, könnte aber bei einem Systemabsturz verloren gehen."
 
-#: src/app.tsx:156
+#: src/connections/connection-list.tsx:94
 msgid "Could not load connections. Check access to your configuration directory."
 msgstr "Die Verbindungen konnten nicht geladen werden. Überprüfen Sie den Zugriff auf Ihr Konfigurationsverzeichnis."
 
-#: src/app.tsx:158
+#: src/connections/connection-list.tsx:96
 msgid "Some connection profiles are invalid or unreadable."
 msgstr "Einige Verbindungsprofile sind ungültig oder nicht lesbar."
 
-#: src/app.tsx:169 src/add-connection.tsx:99
+#: src/connections/connection-form.tsx:99
+#: src/connections/connection-list.tsx:107 src/tasks/create-task.tsx:201
+#: src/tasks/task-list.tsx:76
 msgid "Name"
 msgstr "Name"
 
-#: src/app.tsx:169 src/add-connection.tsx:109
+#: src/connections/connection-form.tsx:109
+#: src/connections/connection-list.tsx:107
 msgid "Type"
 msgstr "Typ"
 
-#: src/app.tsx:169 src/add-connection.tsx:115
+#: src/connections/connection-form.tsx:115
+#: src/connections/connection-list.tsx:107
 msgid "Host"
 msgstr "Host"
 
-#: src/app.tsx:169 src/add-connection.tsx:127
+#: src/connections/connection-form.tsx:127
+#: src/connections/connection-list.tsx:107
 msgid "Port"
 msgstr "Port"
 
-#: src/app.tsx:169 src/add-connection.tsx:137
+#: src/connections/connection-form.tsx:137
+#: src/connections/connection-list.tsx:107
 msgid "User"
 msgstr "Benutzer"
 
-#: src/app.tsx:170
+#: src/connections/connection-list.tsx:108
 msgid "Actions"
 msgstr "Aktionen"
 
-#: src/app.tsx:175 src/add-connection.tsx:111
+#: src/connections/connection-form.tsx:111
+#: src/connections/connection-list.tsx:113
 msgid "SSH"
 msgstr "SSH"
 
-#: src/app.tsx:175 src/add-connection.tsx:129
+#: src/connections/connection-form.tsx:129
+#: src/connections/connection-list.tsx:113
 msgid "Default"
 msgstr "Standard"
 
-#: src/app.tsx:176 src/add-connection.tsx:156
+#: src/connections/connection-form.tsx:156
+#: src/connections/connection-list.tsx:114
 msgid "SSH configuration"
 msgstr "SSH-Konfiguration"
 
-#: src/app.tsx:184
+#: src/connections/connection-list.tsx:122
 msgid "Actions for $0"
 msgstr "Aktionen für $0"
 
-#: src/app.tsx:189
+#: src/connections/connection-list.tsx:127
 msgid "Edit"
 msgstr "Bearbeiten"
 
-#: src/app.tsx:190
+#: src/connections/connection-list.tsx:128
 msgid "Delete"
 msgstr "Löschen"
 
-#: src/add-connection.tsx:25
+#: src/connections/connection-form.tsx:25
 msgid "Edit connection"
 msgstr "Verbindung bearbeiten"
 
-#: src/add-connection.tsx:38
+#: src/connections/connection-form.tsx:38 src/tasks/create-task.tsx:175
 msgid "Enter a name."
 msgstr "Geben Sie einen Namen ein."
 
-#: src/add-connection.tsx:39
+#: src/connections/connection-form.tsx:39
 msgid "Enter a host."
 msgstr "Geben Sie einen Host ein."
 
-#: src/add-connection.tsx:41
+#: src/connections/connection-form.tsx:41
 msgid "Enter an absolute path to the identity file."
 msgstr "Geben Sie einen absoluten Pfad zur Identitätsdatei ein."
 
-#: src/add-connection.tsx:73
+#: src/connections/connection-form.tsx:73
 msgid "This connection has changed since you opened it. Reload the page to review the latest version."
 msgstr "Diese Verbindung wurde seit dem Öffnen geändert. Laden Sie die Seite neu, um die aktuelle Version zu überprüfen."
 
-#: src/add-connection.tsx:75
+#: src/connections/connection-form.tsx:75
 msgid "This connection no longer exists."
 msgstr "Diese Verbindung existiert nicht mehr."
 
-#: src/add-connection.tsx:77
+#: src/connections/connection-form.tsx:77
 msgid "Check the host, user and authentication settings. Enter the user and port separately from the host."
 msgstr "Überprüfen Sie Host, Benutzer und Authentifizierungseinstellungen. Geben Sie Benutzer und Port getrennt vom Host ein."
 
-#: src/add-connection.tsx:79
+#: src/connections/connection-form.tsx:79
 msgid "Could not save the connection. Check access to your configuration directory."
 msgstr "Die Verbindung konnte nicht gespeichert werden. Überprüfen Sie den Zugriff auf Ihr Konfigurationsverzeichnis."
 
-#: src/add-connection.tsx:81
+#: src/connections/connection-form.tsx:81
 msgid "Could not confirm that the connection was saved. Check the connections list before trying again."
 msgstr "Das Speichern der Verbindung konnte nicht bestätigt werden. Überprüfen Sie die Verbindungsliste, bevor Sie es erneut versuchen."
 
-#: src/add-connection.tsx:88
+#: src/connections/connection-form.tsx:88 src/tasks/create-task.tsx:275
 msgid "Breadcrumb"
 msgstr "Brotkrumennavigation"
 
-#: src/add-connection.tsx:98
+#: src/connections/connection-form.tsx:98
 msgid "Connection details"
 msgstr "Verbindungsdetails"
 
-#: src/add-connection.tsx:112
+#: src/connections/connection-form.tsx:112
 msgid "Rsync daemon"
 msgstr "Rsync-Daemon"
 
-#: src/add-connection.tsx:124
+#: src/connections/connection-form.tsx:124
 msgid "Enter a hostname, IP address or SSH alias."
 msgstr "Geben Sie einen Hostnamen, eine IP-Adresse oder einen SSH-Alias ein."
 
-#: src/add-connection.tsx:135
+#: src/connections/connection-form.tsx:135
 msgid "Enter a whole number from 1 to 65535."
 msgstr "Geben Sie eine ganze Zahl von 1 bis 65535 ein."
 
-#: src/add-connection.tsx:139
+#: src/connections/connection-form.tsx:139
 msgid "Use SSH configuration"
 msgstr "SSH-Konfiguration verwenden"
 
-#: src/add-connection.tsx:144
+#: src/connections/connection-form.tsx:144
 msgid "Authentication"
 msgstr "Authentifizierung"
 
-#: src/add-connection.tsx:145
+#: src/connections/connection-form.tsx:145
 msgid "Method"
 msgstr "Methode"
 
-#: src/add-connection.tsx:157
+#: src/connections/connection-form.tsx:157
 msgid "SSH identity file"
 msgstr "SSH-Identitätsdatei"
 
-#: src/add-connection.tsx:158
+#: src/connections/connection-form.tsx:158
 msgid "Password"
 msgstr "Passwort"
 
-#: src/add-connection.tsx:162
+#: src/connections/connection-form.tsx:162
 msgid "Identity file"
 msgstr "Identitätsdatei"
 
-#: src/add-connection.tsx:173
+#: src/connections/connection-form.tsx:173
 msgid "Connection test"
 msgstr "Verbindungstest"
 
-#: src/add-connection.tsx:175
+#: src/connections/connection-form.tsx:175
 msgid "Test connection"
 msgstr "Verbindung testen"
 
-#: src/add-connection.tsx:183
+#: src/connections/connection-form.tsx:183
 msgid "Saving connection"
 msgstr "Verbindung wird gespeichert"
 
-#: src/add-connection.tsx:185
+#: src/connections/connection-form.tsx:185
 msgid "Save"
 msgstr "Speichern"
 
-#: src/add-connection.tsx:189
+#: src/connections/connection-form.tsx:189 src/tasks/create-task.tsx:266
+#: src/rsync/preview.tsx:176
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: src/create-task.tsx:28
+#: src/tasks/create-task.tsx:33
 msgid "Machine"
 msgstr "Rechner"
 
-#: src/create-task.tsx:30
+#: src/tasks/create-task.tsx:35
 msgid "Local machine"
 msgstr "Lokaler Rechner"
 
-#: src/create-task.tsx:31
+#: src/tasks/create-task.tsx:36
 msgid "Remote machine"
 msgstr "Entfernter Rechner"
 
-#: src/create-task.tsx:39
+#: src/tasks/create-task.tsx:44 src/rsync/preview.tsx:176
 msgid "Close"
 msgstr "Schließen"
 
-#: src/create-task.tsx:42
+#: src/tasks/create-task.tsx:47
 msgid "Help for $0"
 msgstr "Hilfe zu: $0"
 
-#: src/create-task.tsx:85
+#: src/tasks/create-task.tsx:98
 msgid "Copy only the contents of this folder"
 msgstr "Nur den Inhalt dieses Ordners kopieren"
 
-#: src/create-task.tsx:86
+#: src/tasks/create-task.tsx:99
 msgid "Copy the files and subdirectories inside this folder directly into the destination, without creating the source folder itself."
 msgstr "Die Dateien und Unterverzeichnisse dieses Ordners direkt ins Ziel kopieren, ohne den Quellordner selbst anzulegen."
 
-#: src/create-task.tsx:104
+#: src/tasks/create-task.tsx:117
 msgid "Paths"
 msgstr "Pfade"
 
-#: src/create-task.tsx:111
+#: src/tasks/create-task.tsx:125
 msgid "Source path $0"
 msgstr "Quellpfad $0"
 
-#: src/create-task.tsx:112
+#: src/tasks/create-task.tsx:126
 msgid "Browse for source folder $0"
 msgstr "Quellordner $0 auswählen"
 
-#: src/create-task.tsx:119
+#: src/tasks/create-task.tsx:133
 msgid "Remove source $0"
 msgstr "Quelle $0 entfernen"
 
-#: src/create-task.tsx:126
+#: src/tasks/create-task.tsx:140
 msgid "Add source"
 msgstr "Quelle hinzufügen"
 
-#: src/create-task.tsx:147
+#: src/tasks/create-task.tsx:200
 msgid "Task details"
 msgstr "Aufgabendetails"
 
-#: src/create-task.tsx:152
+#: src/tasks/create-task.tsx:210 src/tasks/task-list.tsx:76
+#: src/rsync/preview.tsx:92
 msgid "Source"
 msgstr "Quelle"
 
-#: src/create-task.tsx:156
+#: src/tasks/create-task.tsx:214 src/tasks/task-list.tsx:76
+#: src/rsync/preview.tsx:96
 msgid "Destination"
 msgstr "Ziel"
 
-#: src/create-task.tsx:158
+#: src/tasks/create-task.tsx:216 src/rsync/preview.tsx:114
 msgid "Path"
 msgstr "Pfad"
 
-#: src/create-task.tsx:159
+#: src/tasks/create-task.tsx:217
 msgid "Browse for destination folder"
 msgstr "Zielordner auswählen"
 
-#: src/create-task.tsx:162
+#: src/tasks/create-task.tsx:220
 msgid "Synchronization options"
 msgstr "Synchronisierungsoptionen"
 
-#: src/create-task.tsx:165
+#: src/tasks/create-task.tsx:223
 msgid "Include subdirectories"
 msgstr "Unterverzeichnisse einbeziehen"
 
-#: src/create-task.tsx:166
+#: src/tasks/create-task.tsx:226
 msgid "Copy files from this folder and all its subdirectories."
 msgstr "Dateien aus diesem Ordner und allen Unterverzeichnissen kopieren."
 
-#: src/create-task.tsx:169
+#: src/tasks/create-task.tsx:229
 msgid "Preserve modification times"
 msgstr "Änderungszeiten beibehalten"
 
-#: src/create-task.tsx:170
+#: src/tasks/create-task.tsx:231
 msgid "Keep the original modification date and time of transferred files."
 msgstr "Das ursprüngliche Änderungsdatum und die Uhrzeit der übertragenen Dateien beibehalten."
 
-#: src/create-task.tsx:173
+#: src/tasks/create-task.tsx:234
 msgid "Preserve permissions"
 msgstr "Berechtigungen beibehalten"
 
-#: src/create-task.tsx:174
+#: src/tasks/create-task.tsx:236
 msgid "Keep the original file and directory permission settings."
 msgstr "Die ursprünglichen Berechtigungen für Dateien und Verzeichnisse beibehalten."
 
-#: src/create-task.tsx:177
+#: src/tasks/create-task.tsx:239
 msgid "Preserve symbolic links"
 msgstr "Symbolische Links beibehalten"
 
-#: src/create-task.tsx:178
+#: src/tasks/create-task.tsx:241
 msgid "Copy symbolic links as links instead of copying the files they point to."
 msgstr "Symbolische Links als Links kopieren, statt die Dateien zu kopieren, auf die sie verweisen."
 
-#: src/create-task.tsx:181
+#: src/tasks/create-task.tsx:244
 msgid "Delete extraneous destination files"
 msgstr "Überflüssige Dateien im Ziel löschen"
 
-#: src/create-task.tsx:182
+#: src/tasks/create-task.tsx:245
 msgid "Remove files from the destination that are no longer present in the source. This option is currently unavailable."
 msgstr "Dateien aus dem Ziel entfernen, die in der Quelle nicht mehr vorhanden sind. Diese Option ist derzeit nicht verfügbar."
 
-#: src/create-task.tsx:187
+#: src/tasks/create-task.tsx:255
 msgid "Create"
 msgstr "Erstellen"
 
-#: src/create-task.tsx:188
+#: src/tasks/create-task.tsx:264 src/rsync/preview.tsx:113
+#: src/rsync/preview.tsx:164
 msgid "Preview changes"
 msgstr "Änderungen anzeigen"
 
-#: src/create-task.tsx
+#: src/tasks/create-task.tsx:175
 msgid "Avoid control characters, leading or trailing spaces, and a final backslash."
 msgstr "Vermeiden Sie Steuerzeichen, Leerzeichen am Anfang oder Ende und einen abschließenden umgekehrten Schrägstrich."
 
-#: src/create-task.tsx
+#: src/tasks/create-task.tsx:225
 msgid "Creating or previewing a task requires Include subdirectories."
 msgstr "Zum Erstellen oder Anzeigen einer Vorschau muss „Unterverzeichnisse einbeziehen“ aktiviert sein."
 
-#: src/create-task.tsx
+#: src/tasks/create-task.tsx:249
 msgid "Could not save the task."
 msgstr "Die Aufgabe konnte nicht gespeichert werden."
 
-#: src/create-task.tsx
+#: src/tasks/create-task.tsx:253
 msgid "Saving task"
 msgstr "Aufgabe wird gespeichert"
 
-#: src/task-storage.ts
+#: src/tasks/task-storage.ts:26
 msgid "Check that all source and destination folders exist and are accessible. $0"
 msgstr "Prüfen Sie, ob alle Quell- und Zielordner vorhanden und zugänglich sind. $0"
 
-#: src/preview.tsx:24
+#: src/rsync/preview.tsx:65
 msgid "Directory previews require Include subdirectories."
 msgstr "Für die Verzeichnisvorschau muss „Unterverzeichnisse einbeziehen“ aktiviert sein."
 
-#: src/preview.tsx:20
+#: src/rsync/preview.tsx:61
 msgid "Invalid preview options."
 msgstr "Ungültige Vorschauoptionen."
 
-#: src/preview.tsx:21
+#: src/tasks/create-task.tsx:67 src/rsync/preview.tsx:62
 msgid "Enter absolute local paths."
 msgstr "Geben Sie absolute lokale Pfade ein."
 
-#: src/preview.tsx:22
+#: src/rsync/preview.tsx:63
 msgid "The path is not a directory."
 msgstr "Der Pfad ist kein Verzeichnis."
 
-#: src/preview.tsx:23
+#: src/rsync/preview.tsx:64
 msgid "Cannot access the directory."
 msgstr "Auf das Verzeichnis kann nicht zugegriffen werden."
 
-#: src/preview.tsx:25
+#: src/tasks/task-storage.ts:34 src/rsync/preview.tsx:66
 msgid "Source and destination directories must not overlap."
 msgstr "Quell- und Zielverzeichnisse dürfen sich nicht überschneiden."
 
-#: src/preview.tsx:26
+#: src/rsync/preview.tsx:67
 msgid "Unexpected or incomplete rsync output."
 msgstr "Unerwartete oder unvollständige rsync-Ausgabe."
 
-#: src/preview.tsx:27
+#: src/rsync/preview.tsx:68
 msgid "Rsync could not complete the preview."
 msgstr "Rsync konnte die Vorschau nicht abschließen."
 
-#: src/preview.tsx:28
+#: src/rsync/preview.tsx:69
 msgid "Rsync is not installed."
 msgstr "Rsync ist nicht installiert."
 
-#: src/preview.tsx:29
+#: src/rsync/preview.tsx:70
 msgid "Cannot run the preview."
 msgstr "Die Vorschau kann nicht ausgeführt werden."
 
-#: src/preview.tsx:30
+#: src/rsync/preview.tsx:71
 msgid "Preview cancelled."
 msgstr "Vorschau abgebrochen."
 
-#: src/preview.tsx:34
+#: src/rsync/preview.tsx:75
 msgid "New"
 msgstr "Neu"
 
-#: src/preview.tsx:35
+#: src/rsync/preview.tsx:76
 msgid "Updated"
 msgstr "Aktualisiert"
 
-#: src/preview.tsx:36
+#: src/rsync/preview.tsx:77
 msgid "New directory"
 msgstr "Neues Verzeichnis"
 
-#: src/preview.tsx:37
+#: src/rsync/preview.tsx:78
 msgid "Metadata"
 msgstr "Metadaten"
 
-#: src/preview.tsx:38
+#: src/rsync/preview.tsx:79
 msgid "Symbolic link"
 msgstr "Symbolischer Link"
 
-#: src/preview.tsx:49
+#: src/rsync/preview.tsx:90
 msgid "This is a preview. No files have been modified."
 msgstr "Dies ist eine Vorschau. Es wurden keine Dateien geändert."
 
-#: src/preview.tsx:58
+#: src/rsync/preview.tsx:100
 msgid "No changes needed."
 msgstr "Keine Änderungen erforderlich."
 
-#: src/preview.tsx:62
+#: src/rsync/preview.tsx:104
 msgid "$0 change"
 msgid_plural "$0 changes"
 msgstr[0] "$0 Änderung"
 msgstr[1] "$0 Änderungen"
 
-#: src/preview.tsx:63
+#: src/rsync/preview.tsx:105
 msgid "New files: $0"
 msgstr "Neue Dateien: $0"
 
-#: src/preview.tsx:64
+#: src/rsync/preview.tsx:106
 msgid "Updated files: $0"
 msgstr "Aktualisierte Dateien: $0"
 
-#: src/preview.tsx:65
+#: src/rsync/preview.tsx:107
 msgid "New directories: $0"
 msgstr "Neue Verzeichnisse: $0"
 
-#: src/preview.tsx:66
+#: src/rsync/preview.tsx:108
 msgid "Metadata changes: $0"
 msgstr "Metadatenänderungen: $0"
 
-#: src/preview.tsx:67
+#: src/rsync/preview.tsx:109
 msgid "Symbolic links: $0"
 msgstr "Symbolische Links: $0"
 
-#: src/preview.tsx:69
+#: src/rsync/preview.tsx:111
 msgid "Showing the first $0 of $1 changes."
 msgstr "Die ersten $0 von $1 Änderungen werden angezeigt."
 
-#: src/preview.tsx:72
+#: src/rsync/preview.tsx:114
 msgid "Change"
 msgstr "Änderung"
 
-#: src/preview.tsx:72
+#: src/rsync/preview.tsx:114
 msgid "Size"
 msgstr "Größe"
 
-#: src/preview.tsx:81
+#: src/rsync/preview.tsx:125
 msgid "Rsync command"
 msgstr "Rsync-Befehl"
 
-#: src/preview.tsx:41
+#: src/rsync/preview.tsx:41
 msgid "Checking for changes…"
 msgstr "Änderungen werden ermittelt…"
 
-#: src/preview.tsx:45
+#: src/rsync/preview.tsx:45
 msgid "Changes detected"
 msgstr "Erkannte Änderungen"
 
-#: src/preview.tsx:49
+#: src/rsync/preview.tsx:49
 msgid "Size of new and updated files"
 msgstr "Größe neuer und aktualisierter Dateien"
 
-#: src/preview.tsx:53
+#: src/rsync/preview.tsx:53
 msgid "Elapsed time"
 msgstr "Verstrichene Zeit"
 
-#: src/preview.tsx:99
+#: src/rsync/preview.tsx:99
 msgid "Size of new and updated files: $0"
 msgstr "Größe neuer und aktualisierter Dateien: $0"
 
-#: src/preview.tsx:124
+#: src/rsync/preview.tsx:169
 msgid "Exit code: $0"
 msgstr "Exit-Code: $0"
 
@@ -564,12 +584,14 @@ msgstr "Keine zuletzt verwendeten Verzeichnisse"
 msgid "No recent files"
 msgstr "Keine zuletzt verwendeten Dateien"
 
-#: pkg/lib/cockpit/react/FileChooser.tsx:532 pkg/lib/cockpit/react/FileChooser.tsx:662
+#: pkg/lib/cockpit/react/FileChooser.tsx:532
+#: pkg/lib/cockpit/react/FileChooser.tsx:662
 #: pkg/lib/cockpit/react/FileChooser.tsx:728
 msgid "Filesystem"
 msgstr "Dateisystem"
 
-#: pkg/lib/cockpit/react/FileChooser.tsx:540 pkg/lib/cockpit/react/FileChooser.tsx:969
+#: pkg/lib/cockpit/react/FileChooser.tsx:540
+#: pkg/lib/cockpit/react/FileChooser.tsx:969
 msgid "File path"
 msgstr "Dateipfad"
 
@@ -597,7 +619,8 @@ msgstr "Im Dateimanager öffnen"
 msgid "Hide hidden files"
 msgstr "Verborgene Dateien ausblenden"
 
-#: pkg/lib/cockpit/react/FileChooser.tsx:657 pkg/lib/cockpit/react/FileChooser.tsx:761
+#: pkg/lib/cockpit/react/FileChooser.tsx:657
+#: pkg/lib/cockpit/react/FileChooser.tsx:761
 msgid "Show hidden files"
 msgstr "Verborgene Dateien anzeigen"
 
@@ -621,7 +644,8 @@ msgstr "Verzeichnis enthält keine Unterverzeichnisse"
 msgid "This directory contains only hidden files"
 msgstr "Dieses Verzeichnis enthält nur verborgene Dateien"
 
-#: pkg/lib/cockpit/react/FileChooser.tsx:800 pkg/lib/cockpit/react/FileChooser.tsx:804
+#: pkg/lib/cockpit/react/FileChooser.tsx:800
+#: pkg/lib/cockpit/react/FileChooser.tsx:804
 msgid "No matching results"
 msgstr "Keine passenden Ergebnisse"
 

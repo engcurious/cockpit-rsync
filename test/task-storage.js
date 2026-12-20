@@ -2,7 +2,7 @@
 
 import { registerHooks } from "node:module";
 import QUnit from "qunit";
-import { serializeTask } from "../src/tasks.ts";
+import { serializeTask } from "../src/tasks/tasks.ts";
 
 const dir = "/xdg/systemd/user";
 const task = {
@@ -76,7 +76,7 @@ QUnit.module("task storage", hooks => {
             },
         });
         try {
-            storage = await import("../src/task-storage.ts");
+            storage = await import("../src/tasks/task-storage.ts");
         } finally {
             hook.deregister();
         }
