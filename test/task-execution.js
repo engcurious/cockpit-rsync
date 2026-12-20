@@ -108,6 +108,27 @@ QUnit.test("late refresh cannot undo newer events, unloading or cleanup", async 
     assert.deepEqual(states, { newer: "failed", unloaded: "unknown", closed: "unknown" });
 });
 
+QUnit.test("refreshing ActiveState preserves exit evidence only for the same run", async assert => {
+    const { states, verify, change, unload, bus } = await fixture();
+    verify("a", running);
+    const unit = Promise.withResolvers();
+    bus.read = () => unit.promise;
+    const pending = change("a", {}, ["ActiveState"], "Unit");
+    assert.equal(states.a, "unknown");
+    await change("a", success);
+    unit.resolve([running]);
+    await pending;
+    assert.equal(states.a, "running");
+    change("a", idle);
+    unload("a");
+    assert.equal(states.a, "completed");
+
+    verify("b", idle, success);
+    await change("b", {}, ["ActiveState"], "Unit");
+    change("b", idle);
+    assert.equal(states.b, "idle", "a new run cannot reuse the previous success");
+});
+
 QUnit.test("overlapping refreshes fill only properties that are still missing", async assert => {
     const { states, verify, change, bus } = await fixture();
     verify("a", idle, success);

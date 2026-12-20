@@ -35,7 +35,7 @@ function status(props: Properties): Status {
 }
 
 export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value: Status) => void) {
-    const units = new Map<string, { id?: string; props: Properties | null; value: Status }>();
+    const units = new Map<string, { id?: string; props: Properties | null; value: Status; running: boolean }>();
     let active = true;
 
     function merge(...sources: (Properties | null)[]) {
@@ -51,12 +51,14 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
 
     function publish(path: string, props: Properties) {
         const previous = units.get(path);
-        if (props.ActiveState?.v === "activating" && previous?.value !== "running") {
+        if (props.ActiveState?.v === "activating" && !previous?.running) {
             for (const key of serviceKeys)
                 props[key] = undefined;
         }
         const value = status(props);
-        units.set(path, { ...previous, props, value });
+        // An invalidated ActiveState hides the status but does not end the run.
+        const running = props.ActiveState?.v === null ? previous?.running ?? false : value === "running";
+        units.set(path, { ...previous, props, value, running });
         if (previous?.id && previous.value !== value)
             update(previous.id, value);
     }
@@ -104,6 +106,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             return;
         // Keep observed outcomes, never infer success from disappearance.
         unit.props = null;
+        unit.running = false;
         if (unit.value === "running" || unit.value === "stopping") {
             unit.value = "unknown";
             if (unit.id)
@@ -135,7 +138,8 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             let current = units.get(object);
             if (current?.props !== null) {
                 const props = merge(unit, service, current?.props ?? {});
-                current = { props, value: status(props) };
+                const value = status(props);
+                current = { props, value, running: value === "running" || current?.running === true };
                 units.set(object, current);
             }
             current.id = task.id;
