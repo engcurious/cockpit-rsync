@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+import type { PreviewRequest } from "./rsync.js";
+
+export interface Task extends PreviewRequest {
+    name: string;
+}
+
+const executable = "/usr/bin/rsync";
+const options = ["recursive", "times", "perms", "links"] as const;
+const invalidText = /[\p{Cc}\p{Cs}]/u;
+
+function taskArguments(task: Task): string[] {
+    if (!task.name || task.name !== task.name.trim() || task.name.endsWith("\\") || invalidText.test(task.name))
+        throw new Error("Invalid task name");
+    if (!task.recursive || options.some(key => typeof task[key] !== "boolean"))
+        throw new Error("Invalid synchronization options");
+
+    const paths = [...task.sources, task.destination];
+    if (!task.sources.length || paths.some(path => !path.startsWith("/") || invalidText.test(path)))
+        throw new Error("Invalid local task paths");
+
+    return [executable, ...options.filter(key => task[key]).map(key => "--" + key), "--", ...paths];
+}
+
+export function serializeTask(task: Task): string {
+    // The ':' prefix disables environment expansion, but systemd still expands '%' specifiers.
+    const args = taskArguments(task).map((arg, i) => i > 0 && arg.startsWith("/")
+        ? `"${arg.replace(/["\\]/g, "\\$&")}"`
+        : arg);
+    return `# Managed by cockpit-rsync. Format: 1
+[Unit]
+Description=${task.name.replace(/%/g, "%%")}
+
+[Service]
+Type=oneshot
+ExecStart=:${args.join(" ").replace(/%/g, "%%")}
+`;
+}
+
+export function reconstructTask({ Description, Type, ExecStartEx }: {
+    Description: string;
+    Type: string;
+    ExecStartEx: unknown;
+}): Task {
+    if (Type !== "oneshot" || !Array.isArray(ExecStartEx) || ExecStartEx.length !== 1 || !Array.isArray(ExecStartEx[0]))
+        throw new Error("Expected a single oneshot command");
+
+    const [path, args, flags] = ExecStartEx[0];
+    if (path !== executable || !Array.isArray(flags) || flags.length !== 1 || flags[0] !== "no-env-expand")
+        throw new Error("Unsupported service command");
+    if (!Array.isArray(args) || !args.every(arg => typeof arg === "string"))
+        throw new Error("Invalid command arguments");
+
+    const separator = args.indexOf("--");
+    if (separator < 1 || args.length < separator + 3)
+        throw new Error("Expected sources and destination after --");
+
+    const switches = args.slice(1, separator);
+    const task = {
+        name: Description,
+        sources: args.slice(separator + 1, -1),
+        destination: args[args.length - 1],
+        recursive: switches.includes("--recursive"),
+        times: switches.includes("--times"),
+        perms: switches.includes("--perms"),
+        links: switches.includes("--links"),
+    };
+    const expected = taskArguments(task);
+    if (expected.length !== args.length || expected.some((arg, i) => arg !== args[i]))
+        throw new Error("Unsupported rsync arguments");
+    return task;
+}
