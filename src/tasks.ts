@@ -7,6 +7,7 @@ export interface Task extends PreviewRequest {
 }
 
 const executable = "/usr/bin/rsync";
+export const taskMarker = "# Managed by cockpit-rsync. Format: 1\n";
 const options = ["recursive", "times", "perms", "links"] as const;
 const invalidText = /[\p{Cc}\p{Cs}]/u;
 
@@ -28,8 +29,7 @@ export function serializeTask(task: Task): string {
     const args = taskArguments(task).map((arg, i) => i > 0 && arg.startsWith("/")
         ? `"${arg.replace(/["\\]/g, "\\$&")}"`
         : arg);
-    return `# Managed by cockpit-rsync. Format: 1
-[Unit]
+    return `${taskMarker}[Unit]
 Description=${task.name.replace(/%/g, "%%")}
 
 [Service]

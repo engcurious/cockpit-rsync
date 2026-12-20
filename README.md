@@ -15,8 +15,8 @@ Use `make devel-uninstall` to remove the link.
 
 Run `make codecheck` for static checks, `make check` for VM-based browser
 tests and `make rpm` to build the RPM.
-Run `node --experimental-strip-types node_modules/.bin/qunit test/tasks.js`
-with Node.js 22.6+ to test service serialization and reconstruction offline.
+Run `node --experimental-strip-types node_modules/.bin/qunit test/tasks.js test/task-storage.js`
+with Node.js 22.15+ to test service conversion and storage offline.
 
 Based on the [Cockpit Starter Kit](https://github.com/cockpit-project/starter-kit).
 See [LICENSE](LICENSE).
