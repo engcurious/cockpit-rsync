@@ -3,11 +3,11 @@
 import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
+import { subscribeManager, systemd, unitJob } from "./task-execution.js";
 import { isValidCreated, reconstructTask, serializeTask, serviceFilename, taskFormat, taskMarker, type Task } from "./tasks.js";
 import { matchesTimerCalendar, parseTimer, serializeTimer, timerName, type Schedule } from "./timers.js";
 
 const maxReadSize = 1024 * 1024;
-const systemd = "org.freedesktop.systemd1";
 const manager = systemd + ".Manager";
 const root = "/org/freedesktop/systemd1";
 const properties = "org.freedesktop.DBus.Properties";
@@ -32,7 +32,7 @@ function unverified(id: string, error: unknown): UnverifiedTask {
     return { id, severity: "danger", error: cockpit.gettext("Could not verify the service. Check the service file and its permissions.") };
 }
 
-function taskError(problem: "invalid-task" | "unsupported-task" | "not-found" | "change-conflict" | "task-busy", message: string) {
+function taskError(problem: "invalid-task" | "unsupported-task" | "not-found" | "change-conflict" | "task-busy" | "timer-unverified", message: string) {
     return Object.assign(new Error(message), { problem });
 }
 
@@ -86,6 +86,7 @@ export async function taskStorage(bus: cockpit.DBusClient) {
         bus,
         directory,
         uid: user.id,
+        supportsDeferReactivation: undefined as boolean | undefined,
         checkPolicy(refresh: boolean) {
             if (refresh || !policy)
                 policy = checkTimeoutPolicy();
@@ -187,7 +188,13 @@ function timestamp(value: unknown) {
     return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-export async function inspectTimer(storage: TaskStorage, id: string) {
+function requireNoJob(unit: Record<string, cockpit.Variant>) {
+    const job = unit.Job?.v;
+    if (!Array.isArray(job) || job[0] !== 0 || job[1] !== "/")
+        throw taskError("task-busy", "Cannot confirm that the unit has no pending job");
+}
+
+export async function inspectTimer(storage: TaskStorage, id: string, activation?: "before" | "after") {
     const file = await loadTimer(storage, id);
     const service = `cockpit-rsync-${id}.service`;
     const name = timerName(service);
@@ -207,12 +214,20 @@ export async function inspectTimer(storage: TaskStorage, id: string) {
     const overrides = unit.DropInPaths?.v;
     if (unit.Id?.v !== name || unit.NeedDaemonReload?.v !== false || !Array.isArray(overrides) || overrides.length)
         throw taskError("unsupported-task", "Unexpected timer identity, stale configuration or unsupported overrides");
+    if (activation) {
+        requireNoJob(unit);
+        if (!file && (unit.UnitFileState?.v !== "" || unit.SubState?.v !== "dead"))
+            throw taskError("unsupported-task", "Unexpected state for missing timer");
+    }
     if (!file && unit.LoadState?.v === "not-found" && unit.FragmentPath?.v === "" && unit.ActiveState?.v === "inactive")
         return null;
     if (!file || unit.LoadState?.v !== "loaded" || unit.FragmentPath?.v !== `${directory}/${name}`)
         throw taskError("unsupported-task", "Unexpected timer location or load state");
 
     const timer = await unitProperties(bus, object, "Timer");
+    // Cleaning removes the persistent stamp, but cannot reset an in-memory trigger.
+    if (activation === "before" && (timer.LastTriggerUSec?.v !== 0 || unit.ActiveState?.v !== "inactive" || unit.SubState?.v !== "dead"))
+        throw taskError("task-busy", "Cannot confirm a fresh inactive timer");
     const monotonic = timer.TimersMonotonic?.v;
     if (timer.Unit?.v !== service || timer.Persistent?.v !== true || !Array.isArray(monotonic) || monotonic.length ||
         !matchesTimerCalendar(file.rules, timer.TimersCalendar?.v))
@@ -231,9 +246,10 @@ export async function inspectTimer(storage: TaskStorage, id: string) {
     if (typeof activeState !== "string" || !activeState || typeof subState !== "string" || !subState ||
         typeof unitFileState !== "string" || !unitFileState)
         throw taskError("unsupported-task", "Missing or invalid systemd timer state");
+    storage.supportsDeferReactivation = effective !== null;
     return {
         ...file,
-        supportsDeferReactivation: effective !== null,
+        supportsDeferReactivation: storage.supportsDeferReactivation,
         activeState,
         subState,
         unitFileState,
@@ -251,9 +267,7 @@ export async function updateTimer(storage: TaskStorage, id: string, tag: cockpit
     return saveTimer(storage, id, tag, rules, deferReactivation);
 }
 
-async function saveTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
-    checkId(id);
-    const service = `cockpit-rsync-${id}.service`;
+function timerConfiguration(service: string, rules: readonly Schedule[], deferReactivation: boolean) {
     let timer;
     try {
         timer = serializeTimer(service, rules, deferReactivation);
@@ -266,6 +280,13 @@ async function saveTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag,
     if (timer.content.length > maxReadSize)
         throw taskError("invalid-task", "Timer exceeds the file size limit");
 
+    return timer;
+}
+
+async function saveTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
+    checkId(id);
+    const service = `cockpit-rsync-${id}.service`;
+    const timer = timerConfiguration(service, rules, deferReactivation);
     const current = await readTimer(storage, service, { tag });
     if (!current && tag !== "-")
         throw taskError("not-found", "Missing timer");
@@ -277,7 +298,7 @@ async function saveTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag,
             throw new Error("Missing timer");
         return result;
     } catch (error) {
-        throw taskError("unsupported-task", "Timer was written but could not be verified: " + errorMessage(error));
+        throw taskError("timer-unverified", "Timer was written but could not be verified: " + errorMessage(error));
     }
 }
 
@@ -462,5 +483,105 @@ export async function listTasks(onVerified?: OnVerified): Promise<SaveTaskResult
         return tasks;
     } finally {
         bus.close();
+    }
+}
+
+const activating = new Set<string>();
+
+// First publication only. A failed call can leave a timer on disk or enabled.
+// null means the corresponding operation was attempted but its outcome is uncertain.
+export async function activateTimer(storage: TaskStorage, task: SavedTask, rules: readonly Schedule[]) {
+    const { id } = task;
+    checkId(id);
+    if (activating.has(id))
+        throw taskError("task-busy", "Timer activation already in progress");
+    activating.add(id);
+    const { bus } = storage;
+    const progress: {
+        step: string;
+        published: boolean | null;
+        enabled: boolean | null;
+        jobResult?: string | null;
+    } = { step: "preflight", published: false, enabled: false };
+    try {
+        const service = `cockpit-rsync-${id}.service`;
+        const defer = storage.supportsDeferReactivation === true;
+        const config = timerConfiguration(service, rules, defer);
+        const { name } = config;
+        const content = serializeTask(task, task.created);
+        const checkService = ({ unit }: Awaited<ReturnType<typeof readTask>>) => {
+            requireNoJob(unit);
+            if (unit.ActiveState?.v !== "inactive")
+                throw taskError("task-busy", "Task is not inactive");
+        };
+        const original = await readInactive(storage, id, { content }, checkService);
+        await validateDirectories(original.task);
+        if (await inspectTimer(storage, id, "before"))
+            throw taskError("change-conflict", "Timer already exists");
+
+        progress.step = "create";
+        progress.published = null;
+        let written = await createTimer(storage, id, parseTimer(service, config).rules, defer);
+        progress.published = true;
+
+        const verify = async (enabled: boolean, active = false) => {
+            const timer = await inspectTimer(storage, id, active ? "after" : "before");
+            if (!timer || timer.tag !== written.tag || timer.deferReactivation !== written.deferReactivation)
+                throw taskError("change-conflict", "Timer changed during activation");
+            if (timer.unitFileState !== (enabled ? "enabled" : "disabled") || (active && timer.activeState !== "active"))
+                throw taskError("unsupported-task", "Unexpected timer enablement or activation state");
+            if (active && timer.subState !== "waiting" && timer.subState !== "running")
+                throw taskError("unsupported-task", `Unexpected active timer substate: ${timer.subState}`);
+            if (active && timer.subState === "waiting" && timer.nextElapseUSecRealtime === null)
+                throw taskError("unsupported-task", "Waiting timer has no valid next execution time");
+            return timer;
+        };
+
+        progress.step = "verify-created";
+        await bus.call(root, manager, "Reload", []);
+        const initial = await verify(false);
+        if (initial.supportsDeferReactivation && !initial.deferReactivation) {
+            progress.step = "upgrade";
+            written = await updateTimer(storage, id, initial.tag, initial.rules, true);
+            await bus.call(root, manager, "Reload", []);
+            await verify(false);
+        }
+
+        // Clear only this new timer's stale persistent stamp while still disabled.
+        progress.step = "clean";
+        await bus.call(root, manager, "CleanUnit", [name, ["state"]]);
+        progress.step = "subscribe";
+        await subscribeManager(bus);
+        progress.step = "enable";
+        progress.enabled = null;
+        const [install, changes] = await bus.call(root, manager, "EnableUnitFiles", [[name], false, false]);
+        if (install !== true || !Array.isArray(changes) || !changes.some(change =>
+            Array.isArray(change) && change[0] === "symlink" && change[1] === `${storage.directory}/timers.target.wants/${name}` &&
+            change[2] === `${storage.directory}/${name}`))
+            throw taskError("change-conflict", "Could not confirm creation of the timer enablement link");
+        progress.enabled = true;
+        progress.step = "verify-enabled";
+        await bus.call(root, manager, "Reload", []);
+        await readInactive(storage, id, { content, tag: original.tag }, checkService);
+        await verify(true);
+
+        progress.step = "start";
+        progress.jobResult = null;
+        progress.jobResult = await unitJob(bus, name, "StartUnit");
+        if (progress.jobResult !== "done")
+            throw new Error(`Timer start job ${progress.jobResult}`);
+        progress.step = "verify-active";
+        return await verify(true, true);
+    } catch (error) {
+        const failure = error instanceof Error ? error : Object.assign(new Error(errorMessage(error)), error);
+        if (progress.step === "create" && "problem" in failure) {
+            if (failure.problem === "timer-unverified")
+                progress.published = true;
+            else if (failure.problem === "change-conflict" || failure.problem === "access-denied")
+                progress.published = false;
+        }
+        throw Object.assign(failure, { progress });
+    } finally {
+        activating.delete(id);
     }
 }

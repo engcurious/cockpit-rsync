@@ -46,6 +46,56 @@ function status(props: Properties): Status {
     }
 }
 
+export function subscribeManager(bus: cockpit.DBusClient) {
+    return bus.call(root, manager, "Subscribe", []).catch(error => {
+        if (error.name !== systemd + ".AlreadySubscribed" && error.name !== "org.freedesktop.DBus.Error.FileExists")
+            throw error;
+    });
+}
+
+export function unitJob(bus: cockpit.DBusClient, name: string, method: "StartUnit" | "StopUnit", pendingJobs?: Set<() => void>) {
+    let cleanup: () => void;
+    return new Promise<string>((resolve, reject) => {
+        let path: string | undefined;
+        // A fast job can finish before the method reply identifies its job.
+        const early = new Map<string, string>();
+        const match = { path: root, interface: manager, member: "JobRemoved" };
+        const subscription = bus.subscribe(match, (_p, _i, _s, [, object, unit, result]) => {
+            if (unit !== name || typeof object !== "string" || typeof result !== "string")
+                return;
+            if (!path)
+                early.set(object, result);
+            else if (path === object)
+                resolve(result);
+        });
+        const cancel = () => reject(new Error("Task monitoring closed"));
+        if (pendingJobs)
+            pendingJobs.add(cancel);
+        else
+            bus.addEventListener("close", cancel);
+        // A standalone start has no monitor to close if the job signal is lost.
+        const timeout = pendingJobs ? undefined : setTimeout(() => reject(new Error("Timer start job timed out")), 30000);
+        cleanup = () => {
+            clearTimeout(timeout);
+            if (pendingJobs)
+                pendingJobs.delete(cancel);
+            else
+                bus.removeEventListener("close", cancel);
+            subscription.remove();
+        };
+        bus.call(root, manager, method, [name, method === "StopUnit" ? "replace" : "fail"]).then(([object]) => {
+            if (typeof object !== "string" || !object)
+                throw new Error("Missing systemd job path");
+            path = object;
+            const result = early.get(path);
+            if (result)
+                resolve(result);
+            early.clear();
+        })
+                .catch(reject);
+    }).finally(() => cleanup?.());
+}
+
 export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value: Status) => void) {
     const units = new Map<string, Unit>();
     const paths = new Map<string, string>();
@@ -56,41 +106,6 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
     function notify(unit: Unit) {
         if (active && unit.id)
             update(unit.id, unit.stop ? (unit.stop.done ? "stopped" : "stopping") : unit.value);
-    }
-
-    function job(id: string, method: "StartUnit" | "StopUnit") {
-        const name = `cockpit-rsync-${id}.service`;
-        let cleanup: () => void;
-        return new Promise<string>((resolve, reject) => {
-            let path: string | undefined;
-            // A fast oneshot can finish before the method reply identifies its job.
-            const early = new Map<string, string>();
-            const match = { path: root, interface: manager, member: "JobRemoved" };
-            const subscription = bus.subscribe(match, (_p, _i, _s, [, object, unit, result]) => {
-                if (unit !== name || typeof object !== "string" || typeof result !== "string")
-                    return;
-                if (!path)
-                    early.set(object, result);
-                else if (path === object)
-                    resolve(result);
-            });
-            const cancel = () => reject(new Error("Task monitoring closed"));
-            pendingJobs.add(cancel);
-            cleanup = () => {
-                pendingJobs.delete(cancel);
-                subscription.remove();
-            };
-            bus.call(root, manager, method, [name, method === "StopUnit" ? "replace" : "fail"]).then(([object]) => {
-                if (typeof object !== "string")
-                    throw new Error("Missing systemd job path");
-                path = object;
-                const result = early.get(path);
-                if (result)
-                    resolve(result);
-                early.clear();
-            })
-                    .catch(reject);
-        }).finally(() => cleanup?.());
     }
 
     function merge(...sources: (Properties | null)[]) {
@@ -191,10 +206,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         }
     }
     bus.addEventListener("close", disconnected);
-    const ready = bus.call(root, manager, "Subscribe", []).catch(error => {
-        if (error.name !== systemd + ".AlreadySubscribed" && error.name !== "org.freedesktop.DBus.Error.FileExists")
-            disconnected();
-    });
+    const ready = subscribeManager(bus).catch(disconnected);
 
     return {
         ready,
@@ -226,7 +238,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
                 await verify(bus);
                 if (!available())
                     throw new Error("Task is not available");
-                const result = await job(id, "StartUnit");
+                const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StartUnit", pendingJobs);
                 if (result !== "done" && !(result === "canceled" && path && units.get(path)?.stop))
                     throw new Error(`Start job ${result}`);
             } finally {
@@ -242,7 +254,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             unit.stop = stop;
             notify(unit);
             try {
-                const result = await job(id, "StopUnit");
+                const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StopUnit", pendingJobs);
                 if (result !== "done")
                     throw new Error(`Stop job ${result}`);
                 stop.done = true;
