@@ -14,17 +14,24 @@ const timeoutPolicy = "/usr/lib/systemd/user/service.d/10-timeout-abort.conf";
 
 type SavedTask = Task & { id: string };
 type UnverifiedTask = { id: string; error: string };
+export type SaveTaskResult = SavedTask | UnverifiedTask;
 
 async function validateDirectories(task: Task) {
     // '/.' requires a directory. Keep resolved names only for overlap checks, never for rsync.
     const paths = [task.destination, ...task.sources].map(path => path + "/.");
-    const output = await cockpit.spawn(["realpath", "-ez", "--", ...paths], { binary: true, err: "message" });
+    let output: Uint8Array;
+    try {
+        output = await cockpit.spawn(["realpath", "-ez", "--", ...paths], { binary: true, err: "message" });
+    } catch (error) {
+        const hint = cockpit.gettext("Check that all source and destination folders exist and are accessible. $0");
+        throw new Error(cockpit.format(hint, String(error)));
+    }
     const [destination, ...sources] = new TextDecoder("utf-8", { fatal: true }).decode(output)
             .slice(0, -1)
             .split("\0")
             .map(path => path === "/" ? path : path + "/");
     if (sources.some(source => source.startsWith(destination) || destination.startsWith(source)))
-        throw new Error("Source and destination directories overlap");
+        throw new Error(cockpit.gettext("Source and destination directories must not overlap."));
 }
 
 async function taskStorage(bus: cockpit.DBusClient) {
@@ -120,7 +127,7 @@ function unverified(id: string, error: unknown): UnverifiedTask {
     return { id, error: cockpit.message(String(message)) };
 }
 
-export async function createTask(task: Task): Promise<SavedTask | UnverifiedTask> {
+export async function createTask(task: Task): Promise<SaveTaskResult> {
     const content = serializeTask(task);
     await validateDirectories(task);
     const bus = cockpit.dbus(systemd, { bus: "session" });

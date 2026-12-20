@@ -27,6 +27,7 @@ import { usePageLocation } from 'hooks';
 import { ConnectionFormPage } from './add-connection.jsx';
 import { listConnections, type Connection, type ConnectionList, type SaveConnectionResult } from './connections.js';
 import { CreateTaskPage } from './create-task.jsx';
+import type { SaveTaskResult } from './task-storage.js';
 
 const _ = cockpit.gettext;
 
@@ -35,15 +36,23 @@ export const Application = () => {
     const route = path.join("/");
     const editing = path[0] === "connections" && path[path.length - 1] === "edit";
     const [result, setResult] = useState<SaveConnectionResult | null>(null);
+    const [taskResult, setTaskResult] = useState<SaveTaskResult | null>(null);
 
     useEffect(() => {
         if (route !== "connections")
             setResult(null);
+        if (route !== "")
+            setTaskResult(null);
     }, [route]);
 
     const handleSaved = (saved: SaveConnectionResult) => {
         setResult(saved);
         cockpit.location.go("/connections");
+    };
+
+    const handleTaskSaved = (saved: SaveTaskResult) => {
+        setTaskResult(saved);
+        cockpit.location.go("/");
     };
 
     return (
@@ -53,13 +62,17 @@ export const Application = () => {
                 : editing
                     ? <EditConnection key={route} id={path.length === 3 ? path[1] : ""} onSaved={handleSaved} />
                     : route === "tasks/add"
-                        ? <CreateTaskPage />
-                        : <Overview activeTab={route === "connections" ? "connections" : "tasks"} result={result} />}
+                        ? <CreateTaskPage onSaved={handleTaskSaved} />
+                        : <Overview activeTab={route === "connections" ? "connections" : "tasks"} result={result} taskResult={taskResult} />}
         </Page>
     );
 };
 
-const Overview = ({ activeTab, result }: { activeTab: string, result: SaveConnectionResult | null }) => (
+const Overview = ({ activeTab, result, taskResult }: {
+    activeTab: string;
+    result: SaveConnectionResult | null;
+    taskResult: SaveTaskResult | null;
+}) => (
     <>
         <PageSection hasBodyWrapper={false}>
             <Title headingLevel="h1">{_("rsync")}</Title>
@@ -72,7 +85,14 @@ const Overview = ({ activeTab, result }: { activeTab: string, result: SaveConnec
                     aria-label={_("rsync")}
                 >
                     <Tab eventKey="tasks" title={<TabTitleText>{_("Tasks")}</TabTitleText>} className="pf-m-fill">
-                        <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("No rsync tasks created in Cockpit")}>
+                        {taskResult && "error" in taskResult &&
+                        <Alert isInline isLiveRegion variant="warning" title={_("The task was saved but could not be verified. Do not create it again.")}>
+                            <p>{cockpit.format(_("Task ID: $0"), taskResult.id)}</p>
+                            {taskResult.error}
+                        </Alert>}
+                        {taskResult && !("error" in taskResult) &&
+                        <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 saved."), taskResult.name)} />}
+                        <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("Local rsync tasks")}>
                             <EmptyStateBody>
                                 {_("Create a task to synchronize files from one or more sources to a destination.")}
                             </EmptyStateBody>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { Alert } from '@patternfly/react-core/dist/esm/components/Alert/index.js';
 import { Breadcrumb, BreadcrumbItem } from '@patternfly/react-core/dist/esm/components/Breadcrumb/index.js';
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 import { Checkbox, type CheckboxProps } from '@patternfly/react-core/dist/esm/components/Checkbox/index.js';
@@ -19,9 +20,12 @@ import { MinusCircleIcon } from '@patternfly/react-icons/dist/esm/icons/minus-ci
 import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons/dist/esm/icons/outlined-question-circle-icon.js';
 
 import cockpit from 'cockpit';
+import { FormHelper } from 'cockpit-components-form-helper.jsx';
 import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
 import { Preview } from './preview.js';
+import { createTask, type SaveTaskResult } from './task-storage.js';
+import { isValidTaskName, isValidTaskPath } from './tasks.js';
 
 const _ = cockpit.gettext;
 
@@ -59,6 +63,8 @@ const FolderInput = ({ browseLabel, source, path, setPath, ...inputProps }: {
 }) => {
     const dialogs = useDialogs();
     const directory = source && path ? withoutTrailingSlashes(path) : path;
+    const [touched, setTouched] = useState(false);
+    const error = (touched || path) && !isValidTaskPath(path) && _("Enter absolute local paths.");
 
     const browse = () => dialogs.show(
         <FileChooser
@@ -75,12 +81,17 @@ const FolderInput = ({ browseLabel, source, path, setPath, ...inputProps }: {
         <Flex direction={{ default: "column" }} spaceItems={{ default: "spaceItemsXs" }}>
             <InputGroup>
                 <InputGroupItem isFill>
-                    <TextInput {...inputProps} isRequired value={path} onChange={(_, value) => setPath(value)} />
+                    <TextInput
+                        {...inputProps} isRequired value={path} onChange={(_, value) => setPath(value)}
+                        onBlur={() => setTouched(true)} validated={error ? "error" : "default"}
+                        aria-describedby={error ? `${inputProps.id}-helper` : undefined}
+                    />
                 </InputGroupItem>
                 <InputGroupItem>
                     <Button variant="control" icon={<FolderOpenIcon />} aria-label={browseLabel} onClick={browse} />
                 </InputGroupItem>
             </InputGroup>
+            <FormHelper fieldId={inputProps.id} helperTextInvalid={error} />
             {source &&
             <TaskCheckbox
                 id={`${inputProps.id}-contents`}
@@ -134,23 +145,21 @@ const SourcePaths = ({ sources, setSources }: { sources: Source[]; setSources: (
     );
 };
 
-export const CreateTaskPage = () => (
+type TaskFormProps = { onSaved: (result: SaveTaskResult) => void };
+
+export const CreateTaskPage = (props: TaskFormProps) => (
     <WithDialogs>
-        <PageBreadcrumb hasBodyWrapper={false}>
-            <Breadcrumb aria-label={_("Breadcrumb")}>
-                <BreadcrumbItem to="#/">{_("Tasks")}</BreadcrumbItem>
-                <BreadcrumbItem isActive>{_("Create task")}</BreadcrumbItem>
-            </Breadcrumb>
-        </PageBreadcrumb>
-        <PageSection hasBodyWrapper={false}>
-            <Title headingLevel="h1">{_("Create task")}</Title>
-        </PageSection>
-        <TaskForm />
+        <TaskForm {...props} />
     </WithDialogs>
 );
 
-const TaskForm = () => {
+const TaskForm = ({ onSaved }: TaskFormProps) => {
     const dialogs = useDialogs();
+    const [name, setName] = useState("");
+    const [nameTouched, setNameTouched] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState("");
+    const submitting = useRef(false);
     const [sources, setSources] = useState([{ id: 0, path: "" }]);
     const [destination, setDestination] = useState("");
     const [recursive, setRecursive] = useState(true);
@@ -158,14 +167,44 @@ const TaskForm = () => {
     const [perms, setPerms] = useState(false);
     const [links, setLinks] = useState(false);
     const paths = sources.map(s => s.path);
-    const ready = recursive && [...paths, destination].every(path => path.startsWith("/"));
+    const request = { sources: paths, destination, recursive, times, perms, links };
+    const ready = recursive && [...paths, destination].every(isValidTaskPath);
+    const validName = isValidTaskName(name);
+    const valid = ready && validName;
+    const nameError = (nameTouched || name) && !validName &&
+        (name.trim() ? _("Avoid control characters, leading or trailing spaces, and a final backslash.") : _("Enter a name."));
 
-    return (
-        <PageSection isFilled hasBodyWrapper={false}>
-            <Form isHorizontal isWidthLimited onSubmit={event => event.preventDefault()}>
+    const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (submitting.current || !valid || dialogs.isActive() || !event.currentTarget.checkValidity())
+            return;
+
+        const location = cockpit.location;
+        submitting.current = true;
+        setSaving(true);
+        setError("");
+        try {
+            const result = await createTask({ name, ...request });
+            if (location === cockpit.location)
+                onSaved(result);
+        } catch (ex) {
+            submitting.current = false;
+            setSaving(false);
+            setError(ex && typeof ex === "object" && "message" in ex ? String(ex.message) : cockpit.message(String(ex)));
+        }
+    };
+
+    const form = (
+        <fieldset disabled={saving} className="pf-v6-c-form__fieldset">
+            <Form isHorizontal isWidthLimited onSubmit={handleSubmit}>
                 <FormSection title={_("Task details")} titleElement="h2">
                     <FormGroup label={_("Name")} fieldId="task-name" isRequired>
-                        <TextInput id="task-name" isRequired />
+                        <TextInput
+                            id="task-name" isRequired value={name} onChange={(_, value) => setName(value)}
+                            onBlur={() => setNameTouched(true)} validated={nameError ? "error" : "default"}
+                            aria-describedby={nameError ? "task-name-helper" : undefined}
+                        />
+                        <FormHelper fieldId="task-name" helperTextInvalid={nameError} />
                     </FormGroup>
                 </FormSection>
                 <FormSection title={_("Source")} titleElement="h2">
@@ -183,7 +222,7 @@ const TaskForm = () => {
                         <TaskCheckbox
                             id="task-recursive" label={_("Include subdirectories")} isChecked={recursive}
                             onChange={(_, checked) => setRecursive(checked)}
-                            description={!recursive && _("Directory previews require Include subdirectories.")}
+                            description={!recursive && _("Creating or previewing a task requires Include subdirectories.")}
                             help={_("Copy files from this folder and all its subdirectories.")}
                         />
                         <TaskCheckbox
@@ -207,13 +246,19 @@ const TaskForm = () => {
                         />
                     </FormGroup>
                 </FormSection>
+                {error && <Alert isInline isLiveRegion variant="danger" title={_("Could not save the task.")}>{error}</Alert>}
                 <Flex>
-                    <Button variant="primary" type="submit" isDisabled>{_("Create")}</Button>
+                    <Button
+                        variant="primary" type="submit" isDisabled={!valid || saving}
+                        isLoading={saving} spinnerAriaLabel={_("Saving task")}
+                    >
+                        {_("Create")}
+                    </Button>
                     <Button
                         variant="secondary" isDisabled={!ready}
                         onClick={() => {
                             if (!dialogs.isActive())
-                                dialogs.show(<Preview request={{ sources: paths, destination, recursive, times, perms, links }} />);
+                                dialogs.show(<Preview request={request} />);
                         }}
                     >
                         {_("Preview changes")}
@@ -221,6 +266,21 @@ const TaskForm = () => {
                     <Button variant="link" onClick={() => cockpit.location.go("/")}>{_("Cancel")}</Button>
                 </Flex>
             </Form>
-        </PageSection>
+        </fieldset>
+    );
+
+    return (
+        <>
+            <PageBreadcrumb hasBodyWrapper={false}>
+                <Breadcrumb aria-label={_("Breadcrumb")}>
+                    <BreadcrumbItem to={saving ? "" : "#/"}>{_("Tasks")}</BreadcrumbItem>
+                    <BreadcrumbItem isActive>{_("Create task")}</BreadcrumbItem>
+                </Breadcrumb>
+            </PageBreadcrumb>
+            <PageSection hasBodyWrapper={false}>
+                <Title headingLevel="h1">{_("Create task")}</Title>
+            </PageSection>
+            <PageSection isFilled hasBodyWrapper={false}>{form}</PageSection>
+        </>
     );
 };

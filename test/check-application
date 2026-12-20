@@ -26,7 +26,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text("#app h1", "rsync")
         b.wait_text(selected, "Tasks")
         b.wait_text(other, "Connections")
-        b.wait_text(f"{panel} h2", "No rsync tasks created in Cockpit")
+        b.wait_text(f"{panel} h2", "Local rsync tasks")
         b.wait_in_text(panel, "Create a task to synchronize files from one or more sources to a destination.")
         b.wait_text(f"{panel} button:enabled", "Create task")
         b.click(other)
@@ -149,7 +149,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text("#app h1", "rsync")
         b.wait_text(selected, "Aufgaben")
         b.wait_text(other, "Verbindungen")
-        b.wait_text(f"{panel} h2", "Keine in Cockpit erstellten rsync-Aufgaben")
+        b.wait_text(f"{panel} h2", "Lokale rsync-Aufgaben")
         b.wait_in_text(panel, "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen "
                        "mit einem Ziel zu synchronisieren.")
         b.wait_text(trigger, "Aufgabe erstellen")
@@ -218,7 +218,7 @@ class TestApplication(testlib.MachineCase):
         b.set_input_text("#task-destination", f"{root}/dst")
         b.click("#task-recursive")
         b.wait_visible(f"{trigger}:disabled")
-        b.wait_in_text("#app", "Directory previews require Include subdirectories.")
+        b.wait_in_text("#app", "Creating or previewing a task requires Include subdirectories.")
         b.click("#task-recursive")
         b.click("#task-times")
         b.click(trigger)
@@ -319,6 +319,70 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(selected, "Tasks")
         b.click(trigger)
         check_empty()
+
+    def testSaveTask(self):
+        b = self.browser
+        m = self.machine
+        self.restore_dir("/home/admin/.config")
+        directory = "/home/admin/.config/systemd/user"
+        root = m.execute("mktemp -d").strip()
+        self.addCleanup(m.execute, f"rmdir {root}/first {root}/second {root}/dest {root}")
+        m.execute(f"chmod 755 {root}; mkdir {root}/first {root}/second {root}/dest")
+        self.login_and_go("/rsync#/tasks/add", superuser=False)
+        submit = "#app form button[type=submit]"
+        b.set_input_text("#task-source-0", f"{root}/first/")
+        b.set_input_text("#task-destination", f"{root}/missing")
+        b.set_input_text("#task-name", "   ")
+        b.wait_visible(f"{submit}:disabled")
+        b.set_input_text("#task-name", "Daily backup")
+        b.click("#app form button:contains('Add source')")
+        b.set_input_text("#task-source-1", "relative")
+        b.wait_visible(f"{submit}:disabled")
+        b.wait_in_text("#app form", "Enter absolute local paths.")
+        b.set_input_text("#task-source-1", f"{root}/second")
+        b.click("#task-times")
+        b.click("#task-links")
+        b.click(submit)
+        b.wait_in_text("#app form", "Could not save the task.")
+        b.wait_in_text("#app form", "Check that all source and destination folders exist and are accessible.")
+        b.wait_val("#task-name", "Daily backup")
+        b.wait_val("#task-source-0", f"{root}/first/")
+        b.wait_val("#task-source-1", f"{root}/second")
+        b.set_input_text("#task-destination", root)
+        b.click(submit)
+        b.wait_in_text("#app form", "Source and destination directories must not overlap.")
+        b.set_input_text("#task-destination", f"{root}/dest/")
+        b.eval_js("document.querySelector('form').requestSubmit(); document.querySelector('form').requestSubmit()")
+        b.wait_in_text("#app", "Task Daily backup saved.")
+        b.wait_text('#app [role=tab][aria-selected=true]', "Tasks")
+        files = m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()
+        self.assertEqual(len(files), 1)
+        expected = f'ExecStart=:/usr/bin/rsync --recursive --links -- "{root}/first/" "{root}/second" "{root}/dest/"'
+        self.assertIn(expected, m.execute(f"cat {files[0]}"))
+
+        b.click("#app button:contains('Create task')")
+        b.set_input_text("#task-name", "Unverified")
+        b.set_input_text("#task-source-0", f"{root}/first")
+        b.set_input_text("#task-destination", f"{root}/dest")
+        b.eval_js("""(() => {
+            const dbus = cockpit.dbus;
+            cockpit.dbus = (...args) => {
+                const bus = dbus(...args);
+                if (args[0] === "org.freedesktop.systemd1") {
+                    cockpit.dbus = dbus;
+                    const call = bus.call.bind(bus);
+                    bus.call = (...params) => params[2] === "LoadUnit"
+                        ? Promise.reject(new Error("Verification failed")) : call(...params);
+                }
+                return bus;
+            };
+        })()""")
+        b.click(submit)
+        b.wait_in_text("#app", "The task was saved but could not be verified.")
+        b.wait_not_present(submit)
+        new_files = set(m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()) - set(files)
+        self.assertEqual(len(new_files), 1)
+        b.wait_in_text("#app", "Task ID: " + new_files.pop().split("cockpit-rsync-")[1].removesuffix(".service"))
 
     def testSourceContents(self):
         b = self.browser

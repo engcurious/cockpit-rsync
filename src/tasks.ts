@@ -11,14 +11,18 @@ export const taskMarker = "# Managed by cockpit-rsync. Format: 1\n";
 const options = ["recursive", "times", "perms", "links"] as const;
 const invalidText = /[\p{Cc}\p{Cs}]/u;
 
+export const isValidTaskName = (name: string) =>
+    Boolean(name) && name === name.trim() && !name.endsWith("\\") && !invalidText.test(name);
+export const isValidTaskPath = (path: string) => path.startsWith("/") && !invalidText.test(path);
+
 function taskArguments(task: Task): string[] {
-    if (!task.name || task.name !== task.name.trim() || task.name.endsWith("\\") || invalidText.test(task.name))
+    if (!isValidTaskName(task.name))
         throw new Error("Invalid task name");
     if (!task.recursive || options.some(key => typeof task[key] !== "boolean"))
         throw new Error("Invalid synchronization options");
 
     const paths = [...task.sources, task.destination];
-    if (!task.sources.length || paths.some(path => !path.startsWith("/") || invalidText.test(path)))
+    if (!task.sources.length || !paths.every(isValidTaskPath))
         throw new Error("Invalid local task paths");
 
     return [executable, ...options.filter(key => task[key]).map(key => "--" + key), "--", ...paths];

@@ -22,8 +22,20 @@ msgid "Tasks"
 msgstr "Aufgaben"
 
 #: src/app.tsx:72
-msgid "No rsync tasks created in Cockpit"
-msgstr "Keine in Cockpit erstellten rsync-Aufgaben"
+msgid "Local rsync tasks"
+msgstr "Lokale rsync-Aufgaben"
+
+#: src/app.tsx
+msgid "Task $0 saved."
+msgstr "Aufgabe $0 wurde gespeichert."
+
+#: src/app.tsx
+msgid "The task was saved but could not be verified. Do not create it again."
+msgstr "Die Aufgabe wurde gespeichert, konnte aber nicht überprüft werden. Erstellen Sie sie nicht erneut."
+
+#: src/app.tsx
+msgid "Task ID: $0"
+msgstr "Aufgaben-ID: $0"
 
 #: src/app.tsx:74
 msgid "Create a task to synchronize files from one or more sources to a destination."
@@ -346,7 +358,27 @@ msgstr "Erstellen"
 msgid "Preview changes"
 msgstr "Änderungen anzeigen"
 
-#: src/create-task.tsx:186 src/preview.tsx:24
+#: src/create-task.tsx
+msgid "Avoid control characters, leading or trailing spaces, and a final backslash."
+msgstr "Vermeiden Sie Steuerzeichen, Leerzeichen am Anfang oder Ende und einen abschließenden umgekehrten Schrägstrich."
+
+#: src/create-task.tsx
+msgid "Creating or previewing a task requires Include subdirectories."
+msgstr "Zum Erstellen oder Anzeigen einer Vorschau muss „Unterverzeichnisse einbeziehen“ aktiviert sein."
+
+#: src/create-task.tsx
+msgid "Could not save the task."
+msgstr "Die Aufgabe konnte nicht gespeichert werden."
+
+#: src/create-task.tsx
+msgid "Saving task"
+msgstr "Aufgabe wird gespeichert"
+
+#: src/task-storage.ts
+msgid "Check that all source and destination folders exist and are accessible. $0"
+msgstr "Prüfen Sie, ob alle Quell- und Zielordner vorhanden und zugänglich sind. $0"
+
+#: src/preview.tsx:24
 msgid "Directory previews require Include subdirectories."
 msgstr "Für die Verzeichnisvorschau muss „Unterverzeichnisse einbeziehen“ aktiviert sein."
 
