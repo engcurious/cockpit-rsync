@@ -102,7 +102,7 @@ function call(path, iface, method, [arg]) {
 }
 
 QUnit.module("task storage", hooks => {
-    let storage;
+    let storage, serializeTimer;
     hooks.before(async () => {
         // Resolve the browser-only Cockpit imports to the fixtures above for this import only.
         const hook = registerHooks({
@@ -115,6 +115,7 @@ QUnit.module("task storage", hooks => {
         });
         try {
             storage = await import("../src/tasks/task-storage.ts");
+            ({ serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();
         }
@@ -496,6 +497,196 @@ QUnit.module("task storage", hooks => {
             await assert.rejects(storage.loadTimer(units, id), hasProblem("access-denied"));
             await assert.rejects(storage.removeTimer(units, id, tags.get(path)), hasProblem("access-denied"));
             assert.true(files.has(path));
+        });
+    });
+
+    QUnit.module("read-only timer inspection", hooks => {
+        const systemd = "org.freedesktop.systemd1";
+        const root = "/org/freedesktop/systemd1";
+        const object = root + "/unit/fixture";
+        const id = crypto.randomUUID();
+        const service = `cockpit-rsync-${id}.service`;
+        const name = `cockpit-rsync-${id}.timer`;
+        const path = dir + "/" + name;
+        const open = cockpit.file;
+        const daily = { frequency: "daily", time: "02:00" };
+        const week = { frequency: "weekly", weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], time: "02:00" };
+        const dailyEntry = ["OnCalendar", "*-*-* 02:00:00", 0];
+        const unsupported = hasProblem("unsupported-task");
+        const dbusError = name => Object.assign(new Error(name), { name });
+        let units, unit, timer, calls, failure, probe;
+        const inspect = () => storage.inspectTimer(units, id);
+
+        function fixture(rules = [daily], defer = false) {
+            files.set(path, serializeTimer(service, rules, defer).content);
+            tags.set(path, "original");
+        }
+
+        hooks.beforeEach(async assert => {
+            files.set(dir, null);
+            fixture();
+            unit = {
+                Id: name, LoadState: "loaded", FragmentPath: path, DropInPaths: [], NeedDaemonReload: false,
+                ActiveState: "active", SubState: "waiting", UnitFileState: "enabled",
+            };
+            timer = {
+                Unit: service, TimersCalendar: [dailyEntry], TimersMonotonic: [], Persistent: true,
+                OnClockChange: false, OnTimezoneChange: false,
+                DeferReactivation: false, NextElapseUSecRealtime: 1800000000000000, LastTriggerUSec: 1799900000000000,
+            };
+            calls = [];
+            failure = undefined;
+            probe = dbusError("org.freedesktop.DBus.Error.UnknownProperty");
+            units = await storage.taskStorage(cockpit.dbus(systemd, { bus: "session" }));
+            cockpit.dbus = () => assert.ok(false, "Unexpected second connection");
+            cockpit.file = file => {
+                assert.strictEqual(file, path);
+                return { ...open(file), replace: () => assert.ok(false, "Unexpected file write") };
+            };
+            units.bus.call = async (target, iface, method, args) => {
+                calls.push(method);
+                if (method === "LoadUnit") {
+                    assert.deepEqual([target, iface, args], [root, systemd + ".Manager", [name]]);
+                    if (failure) throw failure;
+                    return [object];
+                }
+                assert.deepEqual([target, iface], [object, "org.freedesktop.DBus.Properties"]);
+                if (method === "Get") {
+                    assert.strictEqual(args[0], systemd + ".Timer");
+                    assert.false(args[1] in timer, "Only probe properties omitted by GetAll");
+                    calls.push(args[1]);
+                    if (probe instanceof Error) throw probe;
+                    return [{ v: probe }];
+                }
+                assert.strictEqual(method, "GetAll", "Only property reads allowed");
+                assert.true([systemd + ".Unit", systemd + ".Timer"].includes(args[0]));
+                const values = args[0] === systemd + ".Unit" ? unit : timer;
+                return [Object.fromEntries(Object.entries(values).map(([key, v]) => [key, { v }]))];
+            };
+        });
+        hooks.afterEach(() => { cockpit.file = open; });
+
+        QUnit.test("manual requires absence on disk and in the manager", async assert => {
+            files.delete(path);
+            await assert.rejects(inspect(), unsupported, "Loaded timer without a file");
+            Object.assign(unit, { LoadState: "not-found", FragmentPath: "", ActiveState: "inactive", SubState: "dead", UnitFileState: "" });
+            assert.strictEqual(await inspect(), null);
+            assert.deepEqual(calls, ["LoadUnit", "GetAll", "LoadUnit", "GetAll"]);
+            failure = dbusError(systemd + ".NoSuchUnit");
+            assert.strictEqual(await inspect(), null);
+            fixture();
+            await assert.rejects(inspect(), failure);
+            failure = undefined;
+            await assert.rejects(inspect(), unsupported, "Managed file missing in systemd");
+        });
+
+        QUnit.test("runtime state and optional timestamps are separate from configuration", async assert => {
+            assert.deepEqual(await inspect(), {
+                rules: [daily], tag: "original", deferReactivation: false, supportsDeferReactivation: true,
+                activeState: "active", subState: "waiting", unitFileState: "enabled",
+                nextElapseUSecRealtime: timer.NextElapseUSecRealtime, lastTriggerUSec: timer.LastTriggerUSec,
+            });
+            assert.deepEqual(calls, ["LoadUnit", "GetAll", "GetAll"]);
+            Object.assign(unit, { ActiveState: "inactive", SubState: "dead", UnitFileState: "disabled" });
+            timer.NextElapseUSecRealtime = 2 ** 64;
+            delete timer.LastTriggerUSec;
+            const result = await inspect();
+            assert.strictEqual(result.activeState, "inactive");
+            assert.strictEqual(result.unitFileState, "disabled");
+            assert.strictEqual(result.subState, "dead");
+            assert.strictEqual(result.nextElapseUSecRealtime, null);
+            assert.strictEqual(result.lastTriggerUSec, null);
+            timer.LastTriggerUSec = 0;
+            assert.strictEqual((await inspect()).lastTriggerUSec, null);
+        });
+
+        QUnit.test("normalized calendars preserve file order and duplicate counts", async assert => {
+            const rules = [week, daily, { ...week, weekdays: ["Mon", "Tue", "Wed", "Fri"] }];
+            fixture(rules);
+            const range = ["OnCalendar", "Mon..Wed,Fri *-*-* 02:00:00", 123];
+            timer.TimersCalendar = [range, dailyEntry, [...dailyEntry.slice(0, 2), 456]];
+            assert.deepEqual((await inspect()).rules, rules);
+            timer.TimersCalendar = [range, range, dailyEntry];
+            await assert.rejects(inspect(), unsupported);
+            timer.TimersCalendar = [range, dailyEntry];
+            await assert.rejects(inspect(), unsupported);
+        });
+
+        QUnit.test("reject unexpected, stale or incomplete unit and timer properties", async assert => {
+            for (const [values, changes] of [
+                [unit, { Id: service, FragmentPath: "/other/" + name, DropInPaths: ["override.conf"], NeedDaemonReload: true,
+                    LoadState: "error", ActiveState: null, SubState: 1, UnitFileState: "" }],
+                [timer, { Unit: "other.service", Persistent: false, TimersMonotonic: [["OnBootUSec", 1, 2]],
+                    TimersCalendar: [dailyEntry, dailyEntry], DeferReactivation: "false" }],
+            ]) {
+                for (const [key, wrong] of Object.entries(changes)) {
+                    const original = values[key];
+                    values[key] = wrong;
+                    await assert.rejects(inspect(), unsupported, key);
+                    delete values[key];
+                    if (original !== undefined && key !== "DeferReactivation") {
+                        await assert.rejects(inspect(), unsupported, "Missing " + key);
+                        values[key] = original;
+                    }
+                }
+            }
+            for (const entry of [["OnCalendar", "*-*-* 04:00:00", 0], ["Other", dailyEntry[1], 0], [], null]) {
+                timer.TimersCalendar = [entry];
+                await assert.rejects(inspect(), unsupported);
+            }
+        });
+
+        for (const key of ["OnClockChange", "OnTimezoneChange"]) {
+            QUnit.test(`${key} must be disabled or explicitly unsupported`, async assert => {
+                for (const value of [true, "false"]) {
+                    timer[key] = value;
+                    await assert.rejects(inspect(), unsupported);
+                }
+                assert.false(calls.includes("Get"));
+                delete timer[key];
+                for (probe of [false, dbusError("org.freedesktop.DBus.Error.UnknownProperty")]) {
+                    calls = [];
+                    assert.deepEqual((await inspect()).rules, [daily]);
+                    assert.deepEqual(calls, ["LoadUnit", "GetAll", "GetAll", "Get", key]);
+                }
+                for (probe of [true, "false"])
+                    await assert.rejects(inspect(), unsupported);
+                for (const error of ["AccessDenied", "Disconnected"]) {
+                    probe = dbusError("org.freedesktop.DBus.Error." + error);
+                    await assert.rejects(inspect(), probe);
+                }
+            });
+        }
+
+        QUnit.test("unsupported, disabled and enabled DeferReactivation are distinct", async assert => {
+            delete timer.DeferReactivation;
+            assert.false((await inspect()).supportsDeferReactivation);
+            assert.deepEqual(calls, ["LoadUnit", "GetAll", "GetAll", "Get", "DeferReactivation"]);
+            probe = false;
+            assert.true((await inspect()).supportsDeferReactivation);
+            fixture([daily], true);
+            await assert.rejects(inspect(), unsupported);
+            probe = dbusError("org.freedesktop.DBus.Error.UnknownProperty");
+            await assert.rejects(inspect(), unsupported);
+            timer.DeferReactivation = true;
+            assert.true((await inspect()).deferReactivation);
+            fixture();
+            await assert.rejects(inspect(), unsupported);
+        });
+
+        QUnit.test("access and transport failures never imply Manual or unsupported capability", async assert => {
+            delete timer.DeferReactivation;
+            for (const error of ["org.freedesktop.DBus.Error.AccessDenied", "org.freedesktop.DBus.Error.Disconnected"]) {
+                probe = dbusError(error);
+                await assert.rejects(inspect(), probe);
+                files.delete(path);
+                failure = probe;
+                await assert.rejects(inspect(), failure);
+                fixture();
+                failure = undefined;
+            }
+            metadata.set(path, { mode: 0o666 });
+            await assert.rejects(inspect(), /unsafe/);
         });
     });
 });

@@ -4,7 +4,7 @@ import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
 import { isValidCreated, reconstructTask, serializeTask, serviceFilename, taskFormat, taskMarker, type Task } from "./tasks.js";
-import { parseTimer, serializeTimer, timerName, type Schedule } from "./timers.js";
+import { matchesTimerCalendar, parseTimer, serializeTimer, timerName, type Schedule } from "./timers.js";
 
 const maxReadSize = 1024 * 1024;
 const systemd = "org.freedesktop.systemd1";
@@ -160,6 +160,88 @@ export async function loadTimer(storage: TaskStorage, id: string) {
     return readTimer(storage, `cockpit-rsync-${id}.service`);
 }
 
+async function unitProperties(bus: cockpit.DBusClient, object: string, iface: string) {
+    const [values] = await bus.call(object, properties, "GetAll", [systemd + "." + iface]);
+    return values as Record<string, cockpit.Variant>;
+}
+
+async function optionalTimerBoolean(bus: cockpit.DBusClient, object: string, timer: Record<string, cockpit.Variant>, key: string) {
+    let value = timer[key];
+    if (!(key in timer)) {
+        // GetAll can omit inaccessible properties. Only UnknownProperty confirms lack of support.
+        try {
+            const [result] = await bus.call(object, properties, "Get", [systemd + ".Timer", key]);
+            value = result as cockpit.Variant;
+        } catch (error) {
+            if (error && typeof error === "object" && "name" in error && error.name === "org.freedesktop.DBus.Error.UnknownProperty")
+                return null;
+            throw error;
+        }
+    }
+    if (typeof value?.v !== "boolean")
+        throw taskError("unsupported-task", `Invalid ${key} property`);
+    return value.v;
+}
+
+function timestamp(value: unknown) {
+    return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+export async function inspectTimer(storage: TaskStorage, id: string) {
+    const file = await loadTimer(storage, id);
+    const service = `cockpit-rsync-${id}.service`;
+    const name = timerName(service);
+    const { bus, directory } = storage;
+    let object;
+    try {
+        [object] = await bus.call(root, manager, "LoadUnit", [name]);
+    } catch (error) {
+        if (!file && error && typeof error === "object" && "name" in error && error.name === systemd + ".NoSuchUnit")
+            return null;
+        throw error;
+    }
+    if (typeof object !== "string" || !object.startsWith(root + "/unit/"))
+        throw taskError("unsupported-task", "Invalid systemd timer path");
+
+    const unit = await unitProperties(bus, object, "Unit");
+    const overrides = unit.DropInPaths?.v;
+    if (unit.Id?.v !== name || unit.NeedDaemonReload?.v !== false || !Array.isArray(overrides) || overrides.length)
+        throw taskError("unsupported-task", "Unexpected timer identity, stale configuration or unsupported overrides");
+    if (!file && unit.LoadState?.v === "not-found" && unit.FragmentPath?.v === "" && unit.ActiveState?.v === "inactive")
+        return null;
+    if (!file || unit.LoadState?.v !== "loaded" || unit.FragmentPath?.v !== `${directory}/${name}`)
+        throw taskError("unsupported-task", "Unexpected timer location or load state");
+
+    const timer = await unitProperties(bus, object, "Timer");
+    const monotonic = timer.TimersMonotonic?.v;
+    if (timer.Unit?.v !== service || timer.Persistent?.v !== true || !Array.isArray(monotonic) || monotonic.length ||
+        !matchesTimerCalendar(file.rules, timer.TimersCalendar?.v))
+        throw taskError("unsupported-task", "The effective timer differs from the managed configuration");
+    for (const key of ["OnClockChange", "OnTimezoneChange"]) {
+        if (await optionalTimerBoolean(bus, object, timer, key))
+            throw taskError("unsupported-task", `Unsupported timer trigger: ${key}`);
+    }
+    const effective = await optionalTimerBoolean(bus, object, timer, "DeferReactivation");
+    if ((effective ?? false) !== file.deferReactivation)
+        throw taskError("unsupported-task", "The effective DeferReactivation setting differs from the managed configuration");
+
+    const activeState = unit.ActiveState?.v;
+    const subState = unit.SubState?.v;
+    const unitFileState = unit.UnitFileState?.v;
+    if (typeof activeState !== "string" || !activeState || typeof subState !== "string" || !subState ||
+        typeof unitFileState !== "string" || !unitFileState)
+        throw taskError("unsupported-task", "Missing or invalid systemd timer state");
+    return {
+        ...file,
+        supportsDeferReactivation: effective !== null,
+        activeState,
+        subState,
+        unitFileState,
+        nextElapseUSecRealtime: timestamp(timer.NextElapseUSecRealtime?.v),
+        lastTriggerUSec: timestamp(timer.LastTriggerUSec?.v),
+    };
+}
+
 export async function createTimer(storage: TaskStorage, id: string, rules: readonly Schedule[], deferReactivation: boolean) {
     return saveTimer(storage, id, "-", rules, deferReactivation);
 }
@@ -239,10 +321,7 @@ async function readTask(storage: TaskStorage, id: string, expected?: { content?:
     const [object] = await storage.bus.call(root, manager, "LoadUnit", [name]);
     if (typeof object !== "string")
         throw new Error("Invalid systemd unit path");
-    const [unit, service] = await Promise.all(["Unit", "Service"].map(async iface => {
-        const [values] = await storage.bus.call(object, properties, "GetAll", [systemd + "." + iface]);
-        return values as Record<string, cockpit.Variant>;
-    }));
+    const [unit, service] = await Promise.all(["Unit", "Service"].map(iface => unitProperties(storage.bus, object, iface)));
     if (unit.Id.v !== name || unit.FragmentPath.v !== path || unit.LoadState.v !== "loaded")
         throw new Error("Unexpected systemd service location or load state");
     if (unit.NeedDaemonReload.v !== false)

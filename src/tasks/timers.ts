@@ -69,6 +69,32 @@ function calendar(rule: Schedule): string {
     }
 }
 
+function normalizeCalendar(expression: string) {
+    // systemd compresses consecutive weekdays and omits the full week.
+    const expanded = expression.replace(/([A-Z][a-z]{2})\.\.([A-Z][a-z]{2})/g, (range, first, last) => {
+        const start = weekdays.indexOf(first);
+        const end = weekdays.indexOf(last);
+        return start >= 0 && end > start ? weekdays.slice(start, end + 1).join(",") : range;
+    });
+    const week = weekdays.join(",") + " ";
+    return expanded.startsWith(week) ? expanded.slice(week.length) : expanded;
+}
+
+export function matchesTimerCalendar(rules: readonly Schedule[], entries: unknown) {
+    if (!Array.isArray(entries) || entries.length !== rules.length)
+        return false;
+    const actual: string[] = [];
+    for (const entry of entries) {
+        // The third tuple member is a runtime timestamp, not part of the rule.
+        if (!Array.isArray(entry) || entry.length !== 3 || entry[0] !== "OnCalendar" || typeof entry[1] !== "string")
+            return false;
+        actual.push(normalizeCalendar(entry[1]));
+    }
+    actual.sort();
+    const expected = rules.map(rule => normalizeCalendar(calendar(rule))).sort();
+    return expected.every((value, i) => value === actual[i]);
+}
+
 export function serializeTimer(service: string, rules: readonly Schedule[], deferReactivation: boolean): TimerFile | null {
     const name = timerName(service);
     if (!Array.isArray(rules) || typeof deferReactivation !== "boolean")
