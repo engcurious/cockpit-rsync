@@ -26,7 +26,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text("#app h1", "rsync")
         b.wait_text(selected, "Tasks")
         b.wait_text(other, "Connections")
-        b.wait_text(f"{panel} h2", "Local rsync tasks")
+        b.wait_text(f"{panel} h2", "No tasks")
         b.wait_in_text(panel, "Create a task to synchronize files from one or more sources to a destination.")
         b.wait_text(f"{panel} button:enabled", "Create task")
         b.click(other)
@@ -149,7 +149,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text("#app h1", "rsync")
         b.wait_text(selected, "Aufgaben")
         b.wait_text(other, "Verbindungen")
-        b.wait_text(f"{panel} h2", "Lokale rsync-Aufgaben")
+        b.wait_text(f"{panel} h2", "Keine Aufgaben")
         b.wait_in_text(panel, "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen "
                        "mit einem Ziel zu synchronisieren.")
         b.wait_text(trigger, "Aufgabe erstellen")
@@ -355,6 +355,12 @@ class TestApplication(testlib.MachineCase):
         b.eval_js("document.querySelector('form').requestSubmit(); document.querySelector('form').requestSubmit()")
         b.wait_in_text("#app", "Task Daily backup saved.")
         b.wait_text('#app [role=tab][aria-selected=true]', "Tasks")
+        table = '#app table[aria-label="Tasks"]'
+        rows = f"{table} tbody tr"
+        b.wait_count(rows, 1)
+        b.wait_text(f"{rows} th", "Daily backup")
+        b.wait_text(f"{rows} td:nth-child(2)", f"{root}/first/\n{root}/second")
+        b.wait_text(f"{rows} td:nth-child(3)", f"{root}/dest/")
         files = m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()
         self.assertEqual(len(files), 1)
         expected = f'ExecStart=:/usr/bin/rsync --recursive --links -- "{root}/first/" "{root}/second" "{root}/dest/"'
@@ -362,7 +368,10 @@ class TestApplication(testlib.MachineCase):
 
         b.click("#app button:contains('Create task')")
         b.set_input_text("#task-name", "Unverified")
-        b.set_input_text("#task-source-0", f"{root}/first")
+        long_source = f"{root}/My  Photos 旅行 " + "x" * 160
+        m.execute(f"mkdir '{long_source}'")
+        self.addCleanup(m.execute, f"rmdir '{long_source}'")
+        b.set_input_text("#task-source-0", long_source)
         b.set_input_text("#task-destination", f"{root}/dest")
         b.eval_js("""(() => {
             const dbus = cockpit.dbus;
@@ -383,6 +392,43 @@ class TestApplication(testlib.MachineCase):
         new_files = set(m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()) - set(files)
         self.assertEqual(len(new_files), 1)
         b.wait_in_text("#app", "Task ID: " + new_files.pop().split("cockpit-rsync-")[1].removesuffix(".service"))
+        b.wait_count(rows, 2)
+        source = f"{rows} td:nth-child(2):contains('Photos')"
+        self.assertEqual(b.eval_js(f"ph_find({json.dumps(source)}).innerText"), long_source)
+        self.assertTrue(b.eval_js("document.querySelector('table').scrollWidth <= document.documentElement.clientWidth"))
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_count(rows, 2)
+        self.assertNotIn("could not be verified", b.text("#app"))
+
+        b.click('#app [role=tab]:contains("Connections")')
+        b.wait_visible("#app button:contains('Add connection')")
+        identifier = str(uuid.uuid4())
+        path = f"{directory}/cockpit-rsync-{identifier}.service"
+        m.execute(f"cp -p {files[0]} {path}; echo RemainAfterExit=yes >> {path}")
+        b.click('#app [role=tab]:contains("Tasks")')
+        b.wait_in_text("#app", f"Could not verify task {identifier}.")
+        b.wait_count(rows, 2)
+        self.assertNotIn("No tasks", b.text("#app"))
+
+    def testTaskDiscoveryFailure(self):
+        b = self.browser
+        self.login_and_go("/rsync#/connections", superuser=False)
+        b.eval_js("""(() => {
+            const dbus = cockpit.dbus;
+            cockpit.dbus = (...args) => {
+                const bus = dbus(...args);
+                if (args[0] === "org.freedesktop.systemd1") {
+                    cockpit.dbus = dbus;
+                    bus.call = () => Promise.reject(new Error("Unavailable"));
+                }
+                return bus;
+            };
+        })()""")
+        b.click('#app [role=tab]:contains("Tasks")')
+        b.wait_in_text("#app", "Could not load tasks.")
+        b.wait_visible("#app button:contains('Create task')")
+        self.assertNotIn("No tasks", b.text("#app"))
 
     def testSourceContents(self):
         b = self.browser

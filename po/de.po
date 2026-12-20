@@ -22,8 +22,20 @@ msgid "Tasks"
 msgstr "Aufgaben"
 
 #: src/app.tsx:72
-msgid "Local rsync tasks"
-msgstr "Lokale rsync-Aufgaben"
+msgid "No tasks"
+msgstr "Keine Aufgaben"
+
+#: src/app.tsx
+msgid "Loading tasks"
+msgstr "Aufgaben werden geladen"
+
+#: src/app.tsx
+msgid "Could not load tasks. Check your systemd user session and configuration directory."
+msgstr "Aufgaben konnten nicht geladen werden. Prüfen Sie Ihre systemd-Benutzersitzung und Ihr Konfigurationsverzeichnis."
+
+#: src/app.tsx
+msgid "Could not verify task $0."
+msgstr "Aufgabe $0 konnte nicht überprüft werden."
 
 #: src/app.tsx
 msgid "Task $0 saved."

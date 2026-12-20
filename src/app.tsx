@@ -14,6 +14,7 @@ import { Page, PageSection } from '@patternfly/react-core/dist/esm/components/Pa
 import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { Tab, Tabs, TabTitleText } from '@patternfly/react-core/dist/esm/components/Tabs/index.js';
 import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
+import { Bullseye } from '@patternfly/react-core/dist/esm/layouts/Bullseye/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
 import { ServerIcon } from '@patternfly/react-icons/dist/esm/icons/server-icon.js';
@@ -27,7 +28,7 @@ import { usePageLocation } from 'hooks';
 import { ConnectionFormPage } from './add-connection.jsx';
 import { listConnections, type Connection, type ConnectionList, type SaveConnectionResult } from './connections.js';
 import { CreateTaskPage } from './create-task.jsx';
-import type { SaveTaskResult } from './task-storage.js';
+import { listTasks, type SaveTaskResult } from './task-storage.js';
 
 const _ = cockpit.gettext;
 
@@ -85,21 +86,7 @@ const Overview = ({ activeTab, result, taskResult }: {
                     aria-label={_("rsync")}
                 >
                     <Tab eventKey="tasks" title={<TabTitleText>{_("Tasks")}</TabTitleText>} className="pf-m-fill">
-                        {taskResult && "error" in taskResult &&
-                        <Alert isInline isLiveRegion variant="warning" title={_("The task was saved but could not be verified. Do not create it again.")}>
-                            <p>{cockpit.format(_("Task ID: $0"), taskResult.id)}</p>
-                            {taskResult.error}
-                        </Alert>}
-                        {taskResult && !("error" in taskResult) &&
-                        <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 saved."), taskResult.name)} />}
-                        <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("Local rsync tasks")}>
-                            <EmptyStateBody>
-                                {_("Create a task to synchronize files from one or more sources to a destination.")}
-                            </EmptyStateBody>
-                            <EmptyStateFooter>
-                                <Button variant="primary" onClick={() => cockpit.location.go("/tasks/add")}>{_("Create task")}</Button>
-                            </EmptyStateFooter>
-                        </EmptyState>
+                        {activeTab === "tasks" && <Tasks result={taskResult} />}
                     </Tab>
                     <Tab eventKey="connections" title={<TabTitleText>{_("Connections")}</TabTitleText>} className="pf-m-fill">
                         {activeTab === "connections" && <Connections result={result} />}
@@ -109,6 +96,73 @@ const Overview = ({ activeTab, result, taskResult }: {
         </PageSection>
     </>
 );
+
+const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
+    const [list, setList] = useState<Awaited<ReturnType<typeof listTasks>> | null>();
+
+    useEffect(() => {
+        let active = true;
+        listTasks().then(
+            tasks => { if (active) setList(tasks); },
+            () => { if (active) setList(null); }
+        );
+        return () => { active = false };
+    }, []);
+
+    if (list === undefined)
+        return <Bullseye><Spinner aria-label={_("Loading tasks")} /></Bullseye>;
+
+    const create = <Button variant="primary" onClick={() => cockpit.location.go("/tasks/add")}>{_("Create task")}</Button>;
+    if (list && !list.length && !result) {
+        return (
+            <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("No tasks")}>
+                <EmptyStateBody>
+                    {_("Create a task to synchronize files from one or more sources to a destination.")}
+                </EmptyStateBody>
+                <EmptyStateFooter>{create}</EmptyStateFooter>
+            </EmptyState>
+        );
+    }
+
+    const tasks = list?.flatMap(task => "error" in task ? [] : [task]);
+    const saved = result && (list && !("error" in result) ? list.find(task => task.id === result.id) : result);
+    const wrap = { modifier: "breakWord", style: { whiteSpace: "pre-wrap" } } as const;
+    return (
+        <Stack hasGutter>
+            {result && (!saved || "error" in saved) &&
+            <Alert isInline isLiveRegion variant="warning" title={_("The task was saved but could not be verified. Do not create it again.")}>
+                <p>{cockpit.format(_("Task ID: $0"), result.id)}</p>
+                {saved?.error}
+            </Alert>}
+            {saved && !("error" in saved) &&
+            <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 saved."), saved.name)} />}
+            {!list && <Alert isInline variant="danger" title={_("Could not load tasks. Check your systemd user session and configuration directory.")} />}
+            {list?.map(task => "error" in task && task.id !== result?.id &&
+                <Alert key={task.id} isInline variant="warning" title={cockpit.format(_("Could not verify task $0."), task.id)}>
+                    {task.error}
+                </Alert>)}
+            <Card isPlain>
+                <CardHeader actions={{ actions: create }}>
+                    <CardTitle component="h2">{_("Tasks")}</CardTitle>
+                </CardHeader>
+                {tasks && tasks.length > 0 &&
+                <ListingTable
+                    aria-label={_("Tasks")}
+                    variant="compact"
+                    columns={[{ title: _("Name"), header: true }, _("Source"), _("Destination")]}
+                    rows={tasks.map(task => ({
+                        props: { key: task.id },
+                        columns: [
+                            { title: task.name, props: wrap },
+                            { title: task.sources.join("\n"), props: wrap },
+                            { title: task.destination, props: wrap },
+                        ]
+                    }))}
+                />}
+            </Card>
+        </Stack>
+    );
+};
 
 function useConnections() {
     const [list, setList] = useState<ConnectionList | null>();
