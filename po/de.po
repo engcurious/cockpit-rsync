@@ -186,97 +186,105 @@ msgstr "Erstellt"
 msgid "Edit task"
 msgstr "Aufgabe bearbeiten"
 
-#: src/tasks/task-schedule.tsx:36
+#: src/tasks/task-schedule.tsx:37
 msgid "Monday"
 msgstr "Montag"
 
-#: src/tasks/task-schedule.tsx:37
+#: src/tasks/task-schedule.tsx:38
 msgid "Tuesday"
 msgstr "Dienstag"
 
-#: src/tasks/task-schedule.tsx:38
+#: src/tasks/task-schedule.tsx:39
 msgid "Wednesday"
 msgstr "Mittwoch"
 
-#: src/tasks/task-schedule.tsx:39
+#: src/tasks/task-schedule.tsx:40
 msgid "Thursday"
 msgstr "Donnerstag"
 
-#: src/tasks/task-schedule.tsx:40
+#: src/tasks/task-schedule.tsx:41
 msgid "Friday"
 msgstr "Freitag"
 
-#: src/tasks/task-schedule.tsx:41
+#: src/tasks/task-schedule.tsx:42
 msgid "Saturday"
 msgstr "Samstag"
 
-#: src/tasks/task-schedule.tsx:42
+#: src/tasks/task-schedule.tsx:43
 msgid "Sunday"
 msgstr "Sonntag"
 
-#: src/tasks/task-schedule.tsx:53
+#: src/tasks/task-schedule.tsx:54
 msgid "Every hour, on the hour."
 msgstr "Zu jeder vollen Stunde."
 
-#: src/tasks/task-schedule.tsx:54
+#: src/tasks/task-schedule.tsx:55
 msgid "Every hour, $0 minute past the hour."
 msgid_plural "Every hour, $0 minutes past the hour."
 msgstr[0] "Jede Stunde, $0 Minute nach der vollen Stunde."
 msgstr[1] "Jede Stunde, $0 Minuten nach der vollen Stunde."
 
-#: src/tasks/task-schedule.tsx:61
+#: src/tasks/task-schedule.tsx:62
 msgid "Every day at $0."
 msgstr "Jeden Tag um $0 Uhr."
 
-#: src/tasks/task-schedule.tsx:63
+#: src/tasks/task-schedule.tsx:64
 msgid "On day $0 of every month at $1."
 msgstr "Am $0. jedes Monats um $1 Uhr."
 
-#: src/tasks/task-schedule.tsx:69
+#: src/tasks/task-schedule.tsx:70
 msgid "Every $0 at $1."
 msgstr "Jeden $0 um $1 Uhr."
 
-#: src/tasks/task-schedule.tsx:118
+#: src/tasks/task-schedule.tsx:119
 msgid "Days of the week"
 msgstr "Wochentage"
 
-#: src/tasks/task-schedule.tsx:133
+#: src/tasks/task-schedule.tsx:134
 msgid "Select at least one day."
 msgstr "Wählen Sie mindestens einen Tag aus."
 
-#: src/tasks/task-schedule.tsx:175
+#: src/tasks/task-schedule.tsx:177
 msgid "Schedule"
 msgstr "Zeitplan"
 
-#: src/tasks/task-schedule.tsx:248
+#: src/tasks/task-schedule.tsx:245
 msgid "Times use the server’s local time zone."
 msgstr "Die Zeiten beziehen sich auf die lokale Zeitzone des Servers."
 
-#: src/tasks/task-schedule.tsx:197
+#: src/tasks/task-schedule.tsx:191
 msgid "Schedule $0"
 msgstr "Zeitplan $0"
 
-#: src/tasks/task-schedule.tsx:218
+#: src/tasks/task-schedule.tsx:209
 msgid "Remove schedule $0"
 msgstr "Zeitplan $0 entfernen"
 
-#: src/tasks/task-schedule.tsx:230
+#: src/tasks/task-schedule.tsx:220
+msgid "This task will only run when started manually."
+msgstr "Diese Aufgabe wird nur ausgeführt, wenn sie manuell gestartet wird."
+
+#: src/tasks/task-schedule.tsx:226
 msgid "Add schedule"
 msgstr "Zeitplan hinzufügen"
 
-#: src/tasks/task-schedule.tsx:239
+#: src/tasks/task-schedule.tsx:226
+msgid "Add another schedule"
+msgstr "Weiteren Zeitplan hinzufügen"
+
+#: src/tasks/task-schedule.tsx:236
 msgid "Schedule summary"
 msgstr "Zeitplanübersicht"
 
-#: src/tasks/task-schedule.tsx:240
+#: src/tasks/task-schedule.tsx:237
 msgid "This task would synchronize files at the following times."
 msgstr "Diese Aufgabe würde Dateien zu folgenden Zeiten synchronisieren."
 
-#: src/tasks/task-schedule.tsx:244
+#: src/tasks/task-schedule.tsx:241
 msgid "Schedule $0 is incomplete."
 msgstr "Zeitplan $0 ist unvollständig."
 
-#: src/tasks/task-schedule.tsx:252
+#: src/tasks/task-schedule.tsx:249
 msgid "Scheduled tasks cannot be saved yet. Remove all schedules to save this task."
 msgstr "Aufgaben mit Zeitplänen können noch nicht gespeichert werden. Entfernen Sie alle Zeitpläne, um diese Aufgabe zu speichern."
 

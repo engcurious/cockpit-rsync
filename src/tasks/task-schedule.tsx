@@ -16,6 +16,7 @@ import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
 import { Split, SplitItem } from '@patternfly/react-core/dist/esm/layouts/Split/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import { MinusCircleIcon } from '@patternfly/react-icons/dist/esm/icons/minus-circle-icon.js';
+import { PlusIcon } from '@patternfly/react-icons/dist/esm/icons/plus-icon.js';
 
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
@@ -159,10 +160,11 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
     setRules: React.Dispatch<React.SetStateAction<ScheduleRule[]>>;
     disabled: boolean;
 }) => {
+    const manual = rules.length === 0;
     const multiple = rules.length > 1;
-    const add = (frequency: ScheduleRule["frequency"]) => {
-        const id = rules.length ? rules[rules.length - 1].id + 1 : 0;
-        setRules([...rules, { id, frequency, minute: 0, day: 1, weekdays: ["Mon"], time: "02:00" }]);
+    const add = () => {
+        const id = manual ? 0 : rules[rules.length - 1].id + 1;
+        setRules([...rules, { id, frequency: "daily", minute: 0, day: 1, weekdays: ["Mon"], time: "02:00" }]);
     };
 
     const remove = (index: number) => {
@@ -172,23 +174,15 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
     };
 
     return (
-        <FormSection title={_("Schedule")} titleElement="h2">
-            {(rules.length ? rules : [undefined]).map((rule, index) => {
-                const prefix = `task-schedule-${rule?.id ?? 0}`;
+        <FormSection title={!manual && _("Schedule")} titleElement="h2" {...(manual && { "aria-labelledby": "task-manual-title" })}>
+            {rules.map((rule, index) => {
+                const prefix = `task-schedule-${rule.id}`;
                 const update = (changes: Partial<ScheduleRule>) =>
-                    setRules(current => current.map(item => item.id === rule?.id ? { ...item, ...changes } : item));
-                const changeFrequency = (frequency: ScheduleRule["frequency"] | "manual") => {
-                    if (frequency === "manual")
-                        remove(index);
-                    else if (rule)
-                        update({ frequency });
-                    else
-                        add(frequency);
-                };
+                    setRules(current => current.map(item => item.id === rule.id ? { ...item, ...changes } : item));
 
                 return (
                     <Stack
-                        key={rule?.id ?? "manual"} hasGutter role="group"
+                        key={rule.id} hasGutter role="group"
                         aria-labelledby={multiple ? prefix + "-title" : undefined}
                     >
                         {index > 0 && <Divider />}
@@ -200,37 +194,43 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
                             <Split>
                                 <SplitItem isFilled>
                                     <FormSelect
-                                        id={prefix + "-frequency"} value={rule?.frequency ?? "manual"}
-                                        isDisabled={disabled} autoFocus={!!rule}
-                                        onChange={(_, value) => changeFrequency(value as ScheduleRule["frequency"] | "manual")}
+                                        id={prefix + "-frequency"} value={rule.frequency} isDisabled={disabled} autoFocus
+                                        onChange={(_, value) => update({ frequency: value as ScheduleRule["frequency"] })}
                                     >
-                                        {!multiple && <FormSelectOption value="manual" label={_("Manual")} />}
                                         <FormSelectOption value="hourly" label={_("Hourly")} />
                                         <FormSelectOption value="daily" label={_("Daily")} />
                                         <FormSelectOption value="weekly" label={_("Weekly")} />
                                         <FormSelectOption value="monthly" label={_("Monthly")} />
                                     </FormSelect>
                                 </SplitItem>
-                                {rule &&
                                 <SplitItem>
                                     <Button
                                         variant="plain" icon={<MinusCircleIcon />} isDisabled={disabled}
                                         aria-label={cockpit.format(_("Remove schedule $0"), index + 1)}
                                         onClick={() => remove(index)}
                                     />
-                                </SplitItem>}
+                                </SplitItem>
                             </Split>
                         </FormGroup>
-                        {rule && <ScheduleFields rule={rule} update={update} disabled={disabled} />}
+                        <ScheduleFields rule={rule} update={update} disabled={disabled} />
                     </Stack>
                 );
             })}
-            <FormGroup>
-                <Button id="task-add-schedule" variant="link" isInline isDisabled={disabled} onClick={() => add("daily")}>
-                    {_("Add schedule")}
-                </Button>
-            </FormGroup>
-            {rules.length > 0 &&
+            <div className="pf-v6-c-form__group">
+                {manual && <h2 id="task-manual-title" className="pf-v6-c-form__section-title">{_("Schedule")}</h2>}
+                <div className="pf-v6-c-form__group-control pf-m-stack">
+                    {manual && <FormHelper fieldId="task-manual" helperText={_("This task will only run when started manually.")} />}
+                    <div>
+                        <Button
+                            id="task-add-schedule" variant="link" isInline icon={<PlusIcon />} isDisabled={disabled} onClick={add}
+                            aria-describedby={manual ? "task-manual-helper" : undefined}
+                        >
+                            {manual ? _("Add schedule") : _("Add another schedule")}
+                        </Button>
+                    </div>
+                </div>
+            </div>
+            {!manual &&
             <FormGroup>
                 <Flex
                     component="section" id="task-schedule-summary" aria-labelledby="task-summary-title"
