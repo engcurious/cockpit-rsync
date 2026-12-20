@@ -17,6 +17,34 @@ msgstr ""
 msgid "rsync"
 msgstr "rsync"
 
+#: src/tasks/task-list.tsx:136
+msgid "Status"
+msgstr "Status"
+
+#: src/tasks/task-list.tsx:48
+msgid "Idle"
+msgstr "Inaktiv"
+
+#: src/tasks/task-list.tsx:42
+msgid "Running"
+msgstr "Läuft"
+
+#: src/tasks/task-list.tsx:42
+msgid "Stopping"
+msgstr "Wird gestoppt"
+
+#: src/tasks/task-list.tsx:44
+msgid "Completed"
+msgstr "Abgeschlossen"
+
+#: src/tasks/task-list.tsx:46
+msgid "Failed"
+msgstr "Fehlgeschlagen"
+
+#: src/tasks/task-list.tsx:50
+msgid "Unknown"
+msgstr "Unbekannt"
+
 #: src/app.tsx:80 src/tasks/task-list.tsx:82 src/tasks/task-list.tsx:86
 #: src/tasks/task-form.tsx:181 src/tasks/task-form.tsx:319
 msgid "Tasks"

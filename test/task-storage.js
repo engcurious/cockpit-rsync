@@ -128,7 +128,9 @@ QUnit.module("task storage", hooks => {
         const id = crypto.randomUUID();
         files.set(`${dir}/cockpit-rsync-${id}.service`, content + "RemainAfterExit=yes\n");
         files.set(`/other/cockpit-rsync-${crypto.randomUUID()}.service`, content);
-        const [valid, unsupported, extra] = await storage.listTasks();
+        const verified = [];
+        const [valid, unsupported, extra] = await storage.listTasks(snapshot => verified.push(snapshot.task.id));
+        assert.deepEqual(verified, [saved.id]);
         assert.deepEqual(valid, saved);
         assert.strictEqual(unsupported.id, id);
         assert.strictEqual(unsupported.severity, "warning");

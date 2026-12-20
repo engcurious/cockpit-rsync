@@ -16,6 +16,7 @@ import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/inde
 import { Bullseye } from '@patternfly/react-core/dist/esm/layouts/Bullseye/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
+import { CheckCircleIcon } from '@patternfly/react-icons/dist/esm/icons/check-circle-icon.js';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
 import { ExclamationCircleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon.js';
 import { ExclamationTriangleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon.js';
@@ -29,9 +30,26 @@ import { dateTime } from 'timeformat';
 
 import { Preview } from '../rsync/preview.js';
 import type { PreviewRequest } from '../rsync/rsync.js';
+import { monitorTasks, systemd, type Status } from './task-execution.js';
 import { listTasks, type SaveTaskResult, type UnverifiedTask } from './task-storage.js';
 
 const _ = cockpit.gettext;
+
+const TaskStatus = ({ value }: { value?: Status }) => {
+    switch (value) {
+    case "running":
+    case "stopping":
+        return <><Spinner size="sm" aria-hidden="true" /> {value === "running" ? _("Running") : _("Stopping")}</>;
+    case "completed":
+        return <><Icon status="success"><CheckCircleIcon /></Icon> {_("Completed")}</>;
+    case "failed":
+        return <><Icon status="danger"><ExclamationCircleIcon /></Icon> {_("Failed")}</>;
+    case "idle":
+        return _("Idle");
+    default:
+        return _("Unknown");
+    }
+};
 
 const TaskProblem = ({ task }: { task: UnverifiedTask }) => {
     const file = `cockpit-rsync-${task.id}.service`;
@@ -57,14 +75,20 @@ const TaskProblem = ({ task }: { task: UnverifiedTask }) => {
 export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     const dialogs = useDialogs();
     const [list, setList] = useState<Awaited<ReturnType<typeof listTasks>> | null>();
+    const [statuses, setStatuses] = useState<Record<string, Status>>({});
 
     useEffect(() => {
         let active = true;
-        listTasks().then(
+        const monitor = monitorTasks(cockpit.dbus(systemd, { bus: "session" }), (id, value) =>
+            setStatuses(previous => ({ ...previous, [id]: value })));
+        monitor.ready.then(() => active ? listTasks(monitor.verified) : null).then(
             tasks => { if (active) setList(tasks); },
             () => { if (active) setList(null); }
         );
-        return () => { active = false };
+        return () => {
+            active = false;
+            monitor.close();
+        };
     }, []);
 
     if (list === undefined)
@@ -109,7 +133,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                     aria-label={_("Tasks")}
                     variant="compact"
                     columns={[
-                        { title: _("Name"), header: true }, _("Source"), _("Destination"), _("Created"),
+                        { title: _("Name"), header: true }, _("Source"), _("Destination"), _("Created"), _("Status"),
                         { title: "", props: { screenReaderText: _("Actions") } }
                     ]}
                     rows={list.map(task => ({
@@ -117,7 +141,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                         columns: "error" in task
                             ? [
                                 { title: <TaskProblem task={task} />, props: { modifier: "breakWord" } },
-                                unavailable, unavailable, unavailable,
+                                unavailable, unavailable, unavailable, unavailable,
                                 { title: "", props: { isActionCell: true } }
                             ]
                             : [
@@ -125,6 +149,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                 { title: task.sources.join("\n"), props: wrap },
                                 { title: task.destination, props: wrap },
                                 { title: <time dateTime={task.created}>{dateTime(new Date(task.created))}</time> },
+                                { title: <span><TaskStatus value={statuses[task.id]} /></span>, props: { modifier: "nowrap" } },
                                 {
                                     props: { isActionCell: true },
                                     title: (
