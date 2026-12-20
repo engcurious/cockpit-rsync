@@ -75,6 +75,8 @@ export default cockpit;
 export async function fsinfo(path, attrs, options) {
     if (options.follow !== false)
         throw new Error("Unexpected symlink traversal");
+    if (metadata.get(path) instanceof Error)
+        throw metadata.get(path);
     if (!files.has(path))
         throw Object.assign(new Error("Missing file"), { problem: "not-found" });
     return { type: path === dir ? "dir" : "reg", uid: path === policy ? 0 : 1001, mode: path === dir ? 0o755 : mode,
@@ -718,7 +720,10 @@ QUnit.module("task storage", hooks => {
             const name = service.replace(/\.service$/, ".timer");
             const path = dir + "/" + name;
             const units = await storage.taskStorage(cockpit.dbus());
-            const link = dir + "/timers.target.wants/" + name;
+            const wants = dir + "/timers.target.wants";
+            files.set(wants, null);
+            metadata.set(wants, { type: "dir", mode: 0o755 });
+            const link = wants + "/" + name;
             const operations = [];
             const signals = new Set();
             const state = {
@@ -789,6 +794,7 @@ QUnit.module("task storage", hooks => {
                 assert.strictEqual(iface, systemd + ".Manager");
                 if (method === "GetUnitFileLinks") {
                     assert.deepEqual(args, [name, false]);
+                    if (state.linkError) throw state.linkError;
                     return [state.links || (files.has(link) ? [link] : [])];
                 }
                 if (method === "GetUnitFileState") {
@@ -1500,7 +1506,7 @@ QUnit.module("task storage", hooks => {
         });
 
         for (const issue of ["additional link", "missing link", "wrong target"]) {
-            QUnit.todo(`reject ${issue} even if UnitFileState reports enabled`, async assert => {
+            QUnit.test(`reject ${issue} even if UnitFileState reports enabled`, async assert => {
                 const extra = dir + "/other.target.wants/" + name;
                 afterCall("EnableUnitFiles", ([, changes]) => {
                     if (issue === "additional link") {
@@ -1508,6 +1514,7 @@ QUnit.module("task storage", hooks => {
                         state.links = [link, extra];
                         changes.push(["symlink", extra, path]);
                     } else if (issue === "missing link") {
+                        state.links = [link]; // The manager still reports the expected path.
                         files.delete(link);
                         metadata.delete(link);
                     } else {
@@ -1517,17 +1524,75 @@ QUnit.module("task storage", hooks => {
                 });
                 await assert.rejects(activate(), "Reject conflicting enablement");
                 assert.false(operations.includes("StartUnit"), "Check links before starting");
+                assert.false(operations.includes("DisableUnitFiles"));
+                assert.false(state.active);
                 if (issue === "additional link") assert.strictEqual(files.get(extra), path);
+                if (issue === "missing link") assert.false(files.has(link));
+                if (issue === "wrong target") assert.strictEqual(files.get(link), "/foreign");
             });
         }
 
-        QUnit.todo("a dangling enablement link prevents first publication", async assert => {
+        QUnit.test("a dangling enablement link prevents first publication", async assert => {
+            state.links = []; // A dangling link need not be visible to the manager.
             files.set(link, path);
             metadata.set(link, { type: "lnk", target: path });
             await assert.rejects(activate());
             assert.false(files.has(path), "Reject a dangling enablement link before publishing a timer");
             assert.strictEqual(files.get(link), path);
             assert.false(operations.includes("StartUnit"));
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("an extra link reported only by GetUnitFileLinks blocks start", async assert => {
+            const extra = dir + "/other.target.wants/" + name;
+            afterCall("EnableUnitFiles", () => {
+                files.set(extra, path);
+                state.links = [link, extra];
+            });
+            await assert.rejects(activate(), error => at("verify-enabled")(error) && error.progress.enabled === true);
+            assert.false(operations.includes("StartUnit"));
+            assert.false(operations.includes("DisableUnitFiles"));
+            assert.strictEqual(files.get(extra), path);
+            assert.strictEqual(files.get(link), path);
+        });
+
+        for (const error of ["UnknownMethod", "AccessDenied"]) {
+            QUnit.test(`GetUnitFileLinks ${error} prevents publication`, async assert => {
+                state.linkError = Object.assign(new Error(error), { name: "org.freedesktop.DBus.Error." + error });
+                await assert.rejects(activate(), failure => failure === state.linkError);
+                assert.false(files.has(path));
+                assert.deepEqual(operations, []);
+            });
+        }
+
+        QUnit.test("older manager can report FileNotFound only before publication", async assert => {
+            state.supported = false;
+            state.linkError = Object.assign(new Error("Missing"), { name: "org.freedesktop.DBus.Error.FileNotFound" });
+            files.set(link, path);
+            metadata.set(link, { type: "lnk", target: path });
+            await assert.rejects(activate(), hasProblem("change-conflict"));
+            assert.false(files.has(path));
+            assert.deepEqual(operations, []);
+            setEnabled(false);
+            const missing = state.linkError;
+            afterCall("Reload", () => { state.linkError = undefined });
+            const result = await activate();
+            assert.strictEqual(result.activeState, "active");
+            state.linkError = missing;
+            operations.length = 0;
+            await assert.rejects(remove(result.tag), failure => failure === missing);
+            assert.deepEqual(operations, []);
+            assert.true(state.active);
+        });
+
+        QUnit.test("an inaccessible link or redirected wants directory prevents publication", async assert => {
+            metadata.set(link, Object.assign(new Error("Denied"), { problem: "access-denied" }));
+            await assert.rejects(activate(), hasProblem("access-denied"));
+            metadata.delete(link);
+            metadata.set(dir + "/timers.target.wants", { type: "lnk", target: "/foreign" });
+            await assert.rejects(activate());
+            assert.false(files.has(path));
+            assert.deepEqual(operations, []);
         });
 
         QUnit.test("an external link added after stop prevents broad disablement", async assert => {
@@ -1562,11 +1627,32 @@ QUnit.module("task storage", hooks => {
             });
         }
 
-        QUnit.todo("a timer changed during subscription must not be stopped", async assert => {
-            const { tag } = editDuring("Subscribe");
+        QUnit.test("a timer changed during subscription must not be stopped", async assert => {
+            const { tag, external } = editDuring("Subscribe");
             await assert.rejects(remove(tag));
             assert.false(operations.includes("StopUnit"), "Verify the original tag before stopping");
+            assert.deepEqual(operations, ["Subscribe"]);
+            assert.true(state.active);
+            assert.true(state.stamp);
+            assert.strictEqual(files.get(path), external);
+            assert.strictEqual(files.get(link), path);
         });
+
+        for (const change of ["tag", "job", "link"]) {
+            QUnit.test(`a changed ${change} during subscription prevents replacement before stop`, async assert => {
+                const tag = existing();
+                afterCall("Subscribe", () => {
+                    if (change === "tag") open(path).replace(files.get(path), tag);
+                    if (change === "job") state.timerJob = [4, "/pending"];
+                    if (change === "link") metadata.set(link, { type: "lnk", target: "/foreign" });
+                });
+                await assert.rejects(replace(tag), hasProblem(change === "job" ? "task-busy" : "change-conflict"));
+                assert.deepEqual(operations, ["Subscribe"]);
+                assert.true(state.active);
+                assert.true(state.stamp);
+                assert.strictEqual(metadata.get(link).target, change === "link" ? "/foreign" : path);
+            });
+        }
 
         QUnit.test("external service change invalidates recovery even when the timer tag matches", async assert => {
             state.fail = "StartUnit";

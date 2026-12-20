@@ -539,18 +539,27 @@ function checkActive(timer: Timer) {
         throw taskError("unsupported-task", "Waiting timer has no valid next execution time");
 }
 
-async function checkLinks({ bus, directory, uid }: TaskStorage, name: string, enabled: boolean) {
+async function checkLinks({ bus, directory, uid }: TaskStorage, name: string, expected: boolean | "absent") {
     // DisableUnitFiles can remove more than just the link created by EnableUnitFiles.
-    const link = `${directory}/timers.target.wants/${name}`;
-    const [links] = await bus.call(root, manager, "GetUnitFileLinks", [name, false]);
-    if (!Array.isArray(links) || (enabled ? links.length !== 1 || links[0] !== link : links.length !== 0))
-        throw taskError("unsupported-task", "Unexpected timer enablement links");
-    // Also check the path itself, including dangling symlinks after removal.
-    const info = await fsinfo(link, ["type", "target", "uid"], { follow: false }).catch(error => {
-        if (error?.problem === "not-found")
-            return null;
+    const wants = `${directory}/timers.target.wants`;
+    const link = `${wants}/${name}`;
+    const enabled = expected === true;
+    const [links] = await bus.call(root, manager, "GetUnitFileLinks", [name, false]).catch(error => {
+        // Older managers can return ENOENT before the unit exists. Still check the physical path.
+        if (expected === "absent" && error.name === "org.freedesktop.DBus.Error.FileNotFound")
+            return [[]];
         throw error;
     });
+    if (!Array.isArray(links) || (enabled ? links.length !== 1 || links[0] !== link : links.length !== 0))
+        throw taskError("unsupported-task", "Unexpected timer enablement links");
+    // No-follow applies to the last component only. Check the directory and the link itself.
+    const info = await checkMetadata(wants, "dir", uid)
+            .then(() => fsinfo(link, ["type", "target", "uid"], { follow: false }))
+            .catch(error => {
+                if (error?.problem === "not-found")
+                    return null;
+                throw error;
+            });
     if (enabled ? info?.type !== "lnk" || info.uid !== uid || info.target !== `${directory}/${name}` : info !== null)
         throw taskError("change-conflict", "The timer enablement link changed");
 }
@@ -583,6 +592,11 @@ async function stopAndUnload(storage: TaskStorage, id: string, current: Timer, v
     if (current.activeState === "active") {
         progress.step = "stop";
         await subscribeManager(bus);
+        await checkLinks(storage, name, current.unitFileState === "enabled");
+        const beforeStop = await inspectTimer(storage, id, "after");
+        if (beforeStop?.tag !== current.tag || beforeStop.unitFileState !== current.unitFileState ||
+            beforeStop.activeState !== current.activeState || beforeStop.subState !== current.subState)
+            throw taskError("change-conflict", "Timer changed before it could be stopped");
         progress.stopResult = null;
         progress.stopResult = await unitJob(bus, name, "StopUnit");
         if (progress.stopResult !== "done")
@@ -653,8 +667,10 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
         await reload();
         fresh = await verify();
     }
-    if (target === "disabled")
+    if (target === "disabled") {
+        await checkLinks(storage, name, false);
         return fresh;
+    }
     if (!progress.cleaned)
         await cleanHistory(bus, name, progress);
     if (target === "active" && progress.stopResult !== "done") {
@@ -662,11 +678,12 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
         await subscribeManager(bus);
     }
     progress.step = "enable";
+    await checkLinks(storage, name, false);
     progress.enabled = null;
     const [install, changes] = await bus.call(root, manager, "EnableUnitFiles", [[name], false, false]);
-    if (install !== true || !Array.isArray(changes) || !changes.some(change =>
-        Array.isArray(change) && change[0] === "symlink" && change[1] === `${directory}/timers.target.wants/${name}` &&
-        change[2] === `${directory}/${name}`))
+    const change = Array.isArray(changes) && changes.length === 1 && changes[0];
+    if (install !== true || !Array.isArray(change) || change[0] !== "symlink" ||
+        change[1] !== `${directory}/timers.target.wants/${name}` || change[2] !== `${directory}/${name}`)
         throw taskError("change-conflict", "Could not confirm creation of the timer enablement link");
     progress.enabled = true;
     intent.expected = "enabled";
@@ -674,6 +691,7 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
     await bus.call(root, manager, "Reload", []);
     await verifyService();
     const ready = await verify();
+    await checkLinks(storage, name, true);
     if (target !== "active")
         return ready;
 
@@ -742,6 +760,7 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
         if (change.kind === "create") {
             if (current)
                 throw taskError("change-conflict", "Timer already exists");
+            await checkLinks(storage, name, "absent");
             progress.step = "create";
             progress.published = null;
             written = await createTimer(storage, id, rules, defer);
