@@ -1235,6 +1235,29 @@ QUnit.module("task storage", hooks => {
             assert.false(operations.includes("StartUnit"));
         });
 
+        QUnit.test("recovery restores enablement alone for an inactive timer on older systemd", async assert => {
+            state.supported = false;
+            state.fail = "EnableUnitFiles";
+            const { progress } = await replace(existing(true, false)).catch(error => error);
+            state.fail = undefined;
+            operations.length = 0;
+            const restored = await storage.recoverSchedule(units, saved, progress.recovery);
+            assert.strictEqual(restored.tag, progress.fileTag);
+            assert.strictEqual(restored.unitFileState, "enabled");
+            assert.strictEqual(restored.activeState, "inactive");
+            assert.false(operations.includes("StartUnit"));
+        });
+
+        QUnit.test("external enablement blocks recovery before a stale timer is reloaded", async assert => {
+            state.failReload = 2;
+            const { progress } = await replace(existing()).catch(error => error);
+            setEnabled(true);
+            operations.length = 0;
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("unsupported-task"));
+            assert.deepEqual(operations, []);
+            assert.true(state.enabled);
+        });
+
         QUnit.test("recovery refuses an externally replaced file", async assert => {
             state.fail = "EnableUnitFiles";
             const failure = await replace(existing()).catch(error => error);
@@ -1244,7 +1267,7 @@ QUnit.module("task storage", hooks => {
             assert.deepEqual(operations, []);
         });
 
-        QUnit.todo("an external stop and disable supersede earlier recovery intent", async assert => {
+        QUnit.test("an external stop and disable supersede earlier recovery intent", async assert => {
             state.fail = "Subscribe";
             const tag = existing();
             const { progress } = await replace(tag).catch(error => error);
@@ -1255,9 +1278,52 @@ QUnit.module("task storage", hooks => {
             setEnabled(false);
             assert.strictEqual(tags.get(path), tag);
             operations.length = 0;
-            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), "Require a fresh decision");
-            assert.false(operations.includes("EnableUnitFiles"), "Do not undo external disablement");
-            assert.false(operations.includes("StartUnit"), "Do not restart an externally stopped timer");
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("change-conflict"), "Require a fresh decision");
+            assert.deepEqual(operations, [], "Do not change the externally stopped and disabled timer");
+            assert.false(state.enabled);
+            assert.false(state.active);
+        });
+
+        for (const [failure, change] of [["Subscribe", "stop"], ["Subscribe", "disable"], ["StartUnit", "disable"], ["StartUnit", "start"]]) {
+            QUnit.test(`external ${change} after ${failure} failure invalidates recovery`, async assert => {
+                state.fail = failure;
+                const { progress } = await replace(existing()).catch(error => error);
+                state.fail = undefined;
+                if (change === "disable")
+                    setEnabled(false);
+                else
+                    state.active = change === "start";
+                operations.length = 0;
+                await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("change-conflict"));
+                assert.deepEqual(operations, [], "Leave the administrator's changes intact");
+                assert.strictEqual(tags.get(path), progress.fileTag);
+            });
+        }
+
+        QUnit.test("recovery requires a fresh runtime state with no pending job", async assert => {
+            state.fail = "StartUnit";
+            const { progress } = await activate().catch(error => error);
+            state.fail = undefined;
+            operations.length = 0;
+            state.timerJob = [4, "/pending"];
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("task-busy"));
+            assert.deepEqual(operations, []);
+            state.timerJob = [0, "/"];
+            state.active = true;
+            state.finalUnit = { ActiveState: undefined };
+            await assert.rejects(storage.recoverSchedule(units, saved, progress.recovery), hasProblem("unsupported-task"));
+            assert.deepEqual(operations, []);
+        });
+
+        QUnit.test("a lost disable reply cannot authorize reactivation", async assert => {
+            afterCall("DisableUnitFiles", () => { throw new Error("Reply lost") });
+            const { progress } = await replace(existing()).catch(error => error);
+            assert.strictEqual(progress.enabled, null, "The request outcome is unknown");
+            assert.strictEqual(progress.observed.unitFileState, "disabled");
+            assert.strictEqual(progress.observed.activeState, "inactive");
+            assert.strictEqual(progress.recovery, undefined);
+            assert.false(operations.includes("EnableUnitFiles"));
+            assert.false(operations.includes("StartUnit"));
         });
 
         QUnit.test("successful start with invalid final state reports the still active timer", async assert => {
@@ -1289,6 +1355,7 @@ QUnit.module("task storage", hooks => {
             const { progress } = await activate().catch(error => error);
             assert.strictEqual(progress.jobResult, null);
             assert.strictEqual(progress.observed, undefined);
+            assert.strictEqual(progress.recovery, undefined, "An unconfirmed start must not authorize reactivation");
             assert.strictEqual(progress.fileTag, tags.get(path));
             assert.deepEqual(operations.slice(operations.indexOf("StartUnit")), ["StartUnit"]);
             state.active = true; // The manager completed the job while disconnected.
