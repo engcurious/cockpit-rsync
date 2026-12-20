@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert } from '@patternfly/react-core/dist/esm/components/Alert/index.js';
 import { Breadcrumb, BreadcrumbItem } from '@patternfly/react-core/dist/esm/components/Breadcrumb/index.js';
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
@@ -10,6 +10,7 @@ import { FormSelect, FormSelectOption } from '@patternfly/react-core/dist/esm/co
 import { InputGroup, InputGroupItem } from '@patternfly/react-core/dist/esm/components/InputGroup/index.js';
 import { PageBreadcrumb, PageSection } from '@patternfly/react-core/dist/esm/components/Page/index.js';
 import { Popover } from '@patternfly/react-core/dist/esm/components/Popover/index.js';
+import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { TextInput } from '@patternfly/react-core/dist/esm/components/TextInput/index.js';
 import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
@@ -24,7 +25,7 @@ import { FormHelper } from 'cockpit-components-form-helper.jsx';
 import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
 import { Preview } from '../rsync/preview.js';
-import { createTask, type SaveTaskResult } from './task-storage.js';
+import { createTask, loadTask, updateTask, type SaveTaskResult } from './task-storage.js';
 import { isValidTaskName, isValidTaskPath } from './tasks.js';
 
 const _ = cockpit.gettext;
@@ -120,7 +121,7 @@ const SourcePaths = ({ sources, setSources }: { sources: Source[]; setSources: (
                     <Split key={id}>
                         <SplitItem isFilled>
                             <FolderInput
-                                id={`task-source-${id}`} source autoFocus={id !== 0}
+                                id={`task-source-${id}`} source autoFocus={id !== 0 && !path}
                                 path={path} setPath={value => setSources(sources.map(s => s.id === id ? { id, path: value } : s))}
                                 aria-label={cockpit.format(_("Source path $0"), index + 1)}
                                 browseLabel={cockpit.format(_("Browse for source folder $0"), index + 1)}
@@ -146,26 +147,66 @@ const SourcePaths = ({ sources, setSources }: { sources: Source[]; setSources: (
 };
 
 type TaskFormProps = { onSaved: (result: SaveTaskResult) => void };
+type OriginalTask = Awaited<ReturnType<typeof loadTask>>;
 
-export const CreateTaskPage = (props: TaskFormProps) => (
-    <WithDialogs>
-        <TaskForm {...props} />
-    </WithDialogs>
-);
+function editError(error: unknown) {
+    const problem = error && typeof error === "object" && "problem" in error ? error.problem : null;
+    if (problem === "not-found")
+        return _("This task no longer exists.");
+    if (problem === "change-conflict")
+        return _("This task has changed since you opened it. Reload the page before saving.");
+    if (problem === "unsupported-task")
+        return _("This task could not be verified and cannot be edited.");
+}
 
-const TaskForm = ({ onSaved }: TaskFormProps) => {
+export const TaskFormPage = ({ id, onSaved }: TaskFormProps & { id: string | null }) => {
+    const [original, setOriginal] = useState<OriginalTask | string>();
+
+    useEffect(() => {
+        if (id === null)
+            return;
+        let active = true;
+        loadTask(id).then(
+            task => { if (active) setOriginal(task); },
+            error => { if (active) setOriginal(editError(error) ?? _("This task could not be loaded.")); }
+        );
+        return () => { active = false };
+    }, [id]);
+
+    if (typeof original === "string")
+        return (
+            <PageSection>
+                <Stack hasGutter>
+                    <Alert isInline variant="danger" title={original} />
+                    <Button variant="link" onClick={() => cockpit.location.go("/")}>{_("Tasks")}</Button>
+                </Stack>
+            </PageSection>
+        );
+    if (id !== null && !original)
+        return <PageSection><Spinner aria-label={_("Loading task")} /></PageSection>;
+
+    return (
+        <WithDialogs>
+            <TaskForm original={original} onSaved={onSaved} />
+        </WithDialogs>
+    );
+};
+
+const TaskForm = ({ original, onSaved }: TaskFormProps & { original: OriginalTask | undefined }) => {
     const dialogs = useDialogs();
-    const [name, setName] = useState("");
+    const task = original?.task;
+    const title = task ? _("Edit task") : _("Create task");
+    const [name, setName] = useState(task?.name ?? "");
     const [nameTouched, setNameTouched] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const submitting = useRef(false);
-    const [sources, setSources] = useState([{ id: 0, path: "" }]);
-    const [destination, setDestination] = useState("");
-    const [recursive, setRecursive] = useState(true);
-    const [times, setTimes] = useState(true);
-    const [perms, setPerms] = useState(false);
-    const [links, setLinks] = useState(false);
+    const [sources, setSources] = useState(() => (task?.sources ?? [""]).map((path, id) => ({ id, path })));
+    const [destination, setDestination] = useState(task?.destination ?? "");
+    const [recursive, setRecursive] = useState(task?.recursive ?? true);
+    const [times, setTimes] = useState(task?.times ?? true);
+    const [perms, setPerms] = useState(task?.perms ?? false);
+    const [links, setLinks] = useState(task?.links ?? false);
     const paths = sources.map(s => s.path);
     const request = { sources: paths, destination, recursive, times, perms, links };
     const ready = recursive && [...paths, destination].every(isValidTaskPath);
@@ -184,13 +225,15 @@ const TaskForm = ({ onSaved }: TaskFormProps) => {
         setSaving(true);
         setError("");
         try {
-            const result = await createTask({ name, ...request });
+            const data = { name, ...request };
+            const result = original ? await updateTask(original.task.id, original.tag, data) : await createTask(data);
             if (location === cockpit.location)
                 onSaved(result);
         } catch (ex) {
             submitting.current = false;
             setSaving(false);
-            setError(ex && typeof ex === "object" && "message" in ex ? String(ex.message) : cockpit.message(String(ex)));
+            const message = ex && typeof ex === "object" && "message" in ex ? String(ex.message) : cockpit.message(String(ex));
+            setError(original ? editError(ex) ?? message : message);
         }
     };
 
@@ -252,7 +295,7 @@ const TaskForm = ({ onSaved }: TaskFormProps) => {
                         variant="primary" type="submit" isDisabled={!valid || saving}
                         isLoading={saving} spinnerAriaLabel={_("Saving task")}
                     >
-                        {_("Create")}
+                        {original ? _("Save changes") : _("Create")}
                     </Button>
                     <Button
                         variant="secondary" isDisabled={!ready}
@@ -274,11 +317,11 @@ const TaskForm = ({ onSaved }: TaskFormProps) => {
             <PageBreadcrumb hasBodyWrapper={false}>
                 <Breadcrumb aria-label={_("Breadcrumb")}>
                     <BreadcrumbItem to={saving ? "" : "#/"}>{_("Tasks")}</BreadcrumbItem>
-                    <BreadcrumbItem isActive>{_("Create task")}</BreadcrumbItem>
+                    <BreadcrumbItem isActive>{title}</BreadcrumbItem>
                 </Breadcrumb>
             </PageBreadcrumb>
             <PageSection hasBodyWrapper={false}>
-                <Title headingLevel="h1">{_("Create task")}</Title>
+                <Title headingLevel="h1">{title}</Title>
             </PageSection>
             <PageSection isFilled hasBodyWrapper={false}>{form}</PageSection>
         </>

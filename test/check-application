@@ -457,9 +457,10 @@ class TestApplication(testlib.MachineCase):
 
         def preview(name):
             b.click(f'#app table[aria-label="Tasks"] td:last-child button[aria-label="Actions for {name}"]')
-            b.wait_count(items, 1)
-            b.wait_text(items, "Preview changes")
-            b.click(items)
+            b.wait_count(items, 2)
+            b.wait_text('[role=menu] li:first-child [role=menuitem]', "Preview changes")
+            b.wait_text('[role=menu] li:last-child [role=menuitem]', "Edit")
+            b.click(f"{items}:contains('Preview changes')")
             b.wait_visible(dialog)
 
         for name, args in (("Both", f"--perms --links -- {root}/second {root}/first/"),
@@ -475,6 +476,84 @@ class TestApplication(testlib.MachineCase):
         m.execute(f"rmdir {root}/second")
         preview("Second")
         b.wait_in_text(dialog, "Cannot access the directory.")
+
+    def testEditTask(self):
+        b = self.browser
+        m = self.machine
+        self.restore_dir("/home/admin/.config")
+        directory = "/home/admin/.config/systemd/user"
+        root = m.execute("mktemp -d").strip()
+        self.addCleanup(m.execute, f"rmdir {root}/first {root}/second {root}/dest {root}")
+        m.execute(f"chmod 755 {root}; mkdir {root}/first {root}/second {root}/dest")
+        self.login_and_go("/rsync#/tasks/add", superuser=False)
+        submit = "#app form button[type=submit]"
+        b.set_input_text("#task-name", "Original")
+        b.set_input_text("#task-source-0", f"{root}/second")
+        b.click("#app form button:contains('Add source')")
+        b.set_input_text("#task-source-1", f"{root}/first/")
+        b.set_input_text("#task-destination", f"{root}/dest/")
+        for option in ("times", "permissions", "links"):
+            b.click(f"#task-{option}")
+        b.click(submit)
+        b.wait_in_text("#app", "Task Original saved.")
+        path = m.execute(f"ls {directory}/cockpit-rsync-*.service").strip()
+        original = m.execute(f"cat {path}")
+        identifier = path.removeprefix(f"{directory}/cockpit-rsync-").removesuffix(".service")
+        url = f"#/tasks/{identifier}/edit"
+
+        b.click('#app button[aria-label="Actions for Original"]')
+        b.click('[role=menuitem]:contains("Edit")')
+        b.wait_text("#app h1", "Edit task")
+        self.assertEqual(b.eval_js("location.hash"), url)
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_text(submit, "Save changes")
+        b.wait_val("#task-name", "Original")
+        b.wait_val("#task-source-0", f"{root}/second")
+        b.wait_val("#task-source-1", f"{root}/first/")
+        b.wait_val("#task-destination", f"{root}/dest/")
+        for option in ("recursive", "permissions", "links", "source-1-contents"):
+            b.wait_visible(f"#task-{option}:checked")
+        for option in ("times", "source-0-contents"):
+            b.wait_visible(f"#task-{option}:not(:checked)")
+        b.set_input_text("#task-name", "Draft")
+        b.click("#task-source-0-contents")
+        b.click("#task-links")
+        b.click("#app button:contains('Preview changes')")
+        b.click("[role=dialog] button:contains('Rsync command')")
+        b.wait_in_text("[role=dialog] code:contains('--dry-run')",
+                       f"--recursive --perms -- {root}/second/ {root}/first/ {root}/dest/")
+        b.click("[role=dialog] button:contains('Close')")
+        b.wait_val("#task-name", "Draft")
+        b.wait_val("#task-source-0", f"{root}/second/")
+        b.click("#app form button:contains('Cancel')")
+        b.wait_in_text("#app table", "Original")
+        self.assertEqual(m.execute(f"cat {path}"), original)
+
+        b.go(url)
+        b.wait_val("#task-name", "Original")
+        b.set_input_text("#task-name", "Updated")
+        b.click("#task-times")
+        b.click(submit)
+        b.wait_in_text("#app", "Task Updated saved.")
+        b.wait_in_text("#app table", "Updated")
+        self.assertEqual(m.execute(f"ls {directory}/cockpit-rsync-*.service").strip(), path)
+        self.assertIn("--recursive --times --perms --links", m.execute(f"cat {path}"))
+        b.go(url)
+        b.wait_val("#task-name", "Updated")
+        b.set_input_text("#task-name", "Unsaved")
+        m.execute(f"echo RemainAfterExit=yes >> {path}")
+        b.click(submit)
+        b.wait_in_text("#app form", "This task has changed")
+        b.wait_val("#task-name", "Unsaved")
+        self.assertIn("RemainAfterExit=yes", m.execute(f"cat {path}"))
+        b.reload()
+        b.enter_page("/rsync")
+        b.wait_in_text("#app", "This task could not be verified")
+        b.wait_not_present("#app form")
+        b.go(f"#/tasks/{uuid.uuid4()}/edit")
+        b.wait_in_text("#app", "This task no longer exists.")
+        b.wait_not_present("#app form")
 
     def testTaskDiscoveryFailure(self):
         b = self.browser

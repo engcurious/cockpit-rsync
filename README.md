@@ -8,8 +8,10 @@ elapsed time, changes detected and the total size of new and updated regular
 files (not transfer bytes). Totals cover all changes; the table shows the first
 100. **Create** saves a local task as a systemd user service without starting
 or enabling it. A preview is optional. The **Tasks** tab shows saved tasks
-with their ordered sources and destination. Running tasks in Cockpit is not
-yet available.
+with their ordered sources and destination. Use a task's actions menu to
+preview it or choose **Edit**. Previewing unsaved changes does not save them.
+**Save changes** updates the existing service and reloads the systemd user
+manager without starting the task. Running tasks in Cockpit is not yet available.
 
 Development requires Cockpit, rsync, Node.js, npm, gettext and make.
 Run `make` to build, then `make devel-install` to link the page into your

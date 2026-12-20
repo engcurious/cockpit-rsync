@@ -107,7 +107,10 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                                 onClick={onToggle} isExpanded={isOpen}
                                             />
                                         )}
-                                        items={[{ title: _("Preview changes"), onClick: () => showPreview(task) }]}
+                                        items={[
+                                            { title: _("Preview changes"), onClick: () => showPreview(task) },
+                                            { title: _("Edit"), onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) }
+                                        ]}
                                     />
                                 )
                             }

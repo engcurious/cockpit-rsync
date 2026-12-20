@@ -17,7 +17,7 @@ import { usePageLocation } from 'hooks';
 import { ConnectionFormPage } from './connections/connection-form.jsx';
 import { Connections, EditConnection } from './connections/connection-list.jsx';
 import type { SaveConnectionResult } from './connections/connections.js';
-import { CreateTaskPage } from './tasks/create-task.jsx';
+import { TaskFormPage } from './tasks/task-form.jsx';
 import { Tasks } from './tasks/task-list.jsx';
 import type { SaveTaskResult } from './tasks/task-storage.js';
 
@@ -26,7 +26,8 @@ const _ = cockpit.gettext;
 export const Application = () => {
     const { path } = usePageLocation();
     const route = path.join("/");
-    const editing = path[0] === "connections" && path[path.length - 1] === "edit";
+    const editing = path[path.length - 1] === "edit";
+    const editId = path.length === 3 ? path[1] : "";
     const [result, setResult] = useState<SaveConnectionResult | null>(null);
     const [taskResult, setTaskResult] = useState<SaveTaskResult | null>(null);
 
@@ -51,10 +52,10 @@ export const Application = () => {
         <Page className='pf-m-no-sidebar'>
             {route === "connections/add"
                 ? <ConnectionFormPage onSaved={handleSaved} />
-                : editing
-                    ? <EditConnection key={route} id={path.length === 3 ? path[1] : ""} onSaved={handleSaved} />
-                    : route === "tasks/add"
-                        ? <CreateTaskPage onSaved={handleTaskSaved} />
+                : editing && path[0] === "connections"
+                    ? <EditConnection key={route} id={editId} onSaved={handleSaved} />
+                    : route === "tasks/add" || (editing && path[0] === "tasks")
+                        ? <TaskFormPage key={route} id={editing ? editId : null} onSaved={handleTaskSaved} />
                         : <Overview activeTab={route === "connections" ? "connections" : "tasks"} result={result} taskResult={taskResult} />}
         </Page>
     );
