@@ -32,11 +32,11 @@ import '@patternfly/react-styles/css/utilities/Display/display.css';
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
 import { useDialogs } from 'dialogs';
-import { dateTime, formatter } from 'timeformat';
 
 import { Preview } from '../rsync/preview.js';
 import type { PreviewRequest } from '../rsync/rsync.js';
 import { describeSchedule, scheduleSummary } from './schedule-format.js';
+import { scheduleZone, useServerTime } from './task-time.js';
 import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
 import { inspectTimer, listTasks, taskStorage, verifyStart, type SavedTask, type SaveTaskResult, type TaskTimer, type UnverifiedTask } from './task-storage.js';
 
@@ -87,9 +87,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     const [statuses, setStatuses] = useState<Record<string, Status>>({});
     const [timers, setTimers] = useState<Record<string, TaskTimer | undefined>>({});
     const [generation, setGeneration] = useState(0);
-    const nextRun = React.useMemo(() => formatter({
-        year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
-    }), []);
+    const serverTime = useServerTime();
     const execution = useRef<ReturnType<typeof monitorTasks>>();
     const [starting, setStarting] = useState<Record<string, boolean>>({});
     const [error, setError] = useState("");
@@ -229,6 +227,8 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
             {saved && !("error" in saved) &&
             <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 saved."), saved.name)} />}
             {!list && <Alert isInline variant="danger" title={_("Could not load tasks. Check your systemd user session and configuration directory.")} />}
+            {list && list.length > 0 && serverTime?.zone === null &&
+            <Alert isInline variant="warning" title={_("The server’s time zone is unavailable. Next run and Created are shown in UTC.")} />}
             <Card isPlain>
                 <CardHeader actions={{ actions: create }}>
                     <CardTitle component="h2">{_("Tasks")}</CardTitle>
@@ -242,7 +242,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                     rows={list.map((task, index) => {
                         const timer = timers[task.id];
                         const { label, next, severity } = scheduleSummary(timer);
-                        const deadline = next && <time key="next" dateTime={next.toISOString()}>{nextRun.format(next)}</time>;
+                        const deadline = next && <time key="next" dateTime={next.toISOString()}>{serverTime?.timestamp.format(next) ?? "…"}</time>;
                         const unsupported = "error" in task;
                         return {
                             props: { key: task.id },
@@ -286,7 +286,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                         <DescriptionListGroup>
                                             <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
                                             <DescriptionListDescription>
-                                                <time dateTime={task.created}>{dateTime(new Date(task.created))}</time>
+                                                <time dateTime={task.created}>{serverTime?.timestamp.format(new Date(task.created)) ?? "…"}</time>
                                             </DescriptionListDescription>
                                         </DescriptionListGroup>
                                         {timer &&
@@ -294,7 +294,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                             <DescriptionListTerm>{_("Schedule")}</DescriptionListTerm>
                                             <DescriptionListDescription>
                                                 {timer.rules.map((rule, i) => <div key={i}>{describeSchedule(rule)}</div>)}
-                                                <div>{_("Times use the server’s local time zone.")}</div>
+                                                <div>{scheduleZone(serverTime?.zone)}</div>
                                             </DescriptionListDescription>
                                         </DescriptionListGroup>}
                                     </DescriptionList>

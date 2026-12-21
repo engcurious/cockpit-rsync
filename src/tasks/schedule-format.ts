@@ -2,7 +2,7 @@
 /// <reference lib="es2021.intl" />
 
 import cockpit from "cockpit";
-import { dateFormatLang } from "timeformat";
+import { dateFormatLang, formatter } from "timeformat";
 import type { TaskTimer } from "./task-storage.js";
 import { inRange, scheduleTime, scheduleWeekdays, type Schedule } from "./timers.js";
 
@@ -25,6 +25,14 @@ export const weekdayLabels = (): Record<string, string> => ({
     Sun: _("Sunday"),
 });
 
+// Use UTC on both sides to preserve wall-clock readings across offsets and DST.
+export const scheduleClock = () => formatter({ timeStyle: "short", timeZone: "UTC" });
+
+export function displayScheduleTime(time: string, clock = scheduleClock()) {
+    const value = scheduleTime(time);
+    return value && clock.format(new Date(`1970-01-01T${value}:00Z`));
+}
+
 export function describeSchedule(rule: Schedule) {
     const { frequency } = rule;
     if (frequency === "hourly") {
@@ -36,7 +44,7 @@ export function describeSchedule(rule: Schedule) {
         return cockpit.format(cockpit.ngettext("Every hour, $0 minute past the hour.", "Every hour, $0 minutes past the hour.", minute), minute);
     }
 
-    const at = scheduleTime(rule.time);
+    const at = displayScheduleTime(rule.time)?.replace(/\.$/, "");
     if (!at)
         return;
     if (frequency === "daily")

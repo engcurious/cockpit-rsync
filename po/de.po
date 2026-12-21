@@ -286,6 +286,18 @@ msgstr "Zeitplan"
 msgid "Times use the server’s local time zone."
 msgstr "Die Zeiten beziehen sich auf die lokale Zeitzone des Servers."
 
+#: src/tasks/task-time.ts
+msgid "All times use the server’s time zone ($0)."
+msgstr "Alle Zeiten beziehen sich auf die Zeitzone des Servers ($0)."
+
+#: src/tasks/task-time.ts
+msgid "The server’s time zone is unavailable. Schedules still use the server’s local time."
+msgstr "Die Zeitzone des Servers ist nicht verfügbar. Zeitpläne verwenden weiterhin die lokale Uhrzeit des Servers."
+
+#: src/tasks/task-list.tsx
+msgid "The server’s time zone is unavailable. Next run and Created are shown in UTC."
+msgstr "Die Zeitzone des Servers ist nicht verfügbar. „Nächste Ausführung“ und „Erstellt“ werden in UTC angezeigt."
+
 #: src/tasks/task-schedule.tsx:191
 msgid "Schedule $0"
 msgstr "Zeitplan $0"
@@ -345,6 +357,10 @@ msgstr "Geben Sie eine ganze Zahl von $0 bis $1 ein."
 #: src/tasks/task-schedule.tsx:139 src/tasks/task-schedule.tsx:141
 msgid "Time"
 msgstr "Uhrzeit"
+
+#: src/tasks/task-schedule.tsx
+msgid "Enter a time, for example $0."
+msgstr "Geben Sie eine Uhrzeit ein, zum Beispiel $0."
 
 #: src/tasks/task-schedule.tsx:144
 msgid "Enter a time in 24-hour format, for example 07:05."

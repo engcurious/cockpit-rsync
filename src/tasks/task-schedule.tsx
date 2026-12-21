@@ -19,10 +19,14 @@ import { PlusIcon } from '@patternfly/react-icons/dist/esm/icons/plus-icon.js';
 
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
-import { describeSchedule, frequencies, weekdayLabels } from './schedule-format.js';
-import { inRange, type Schedule } from './timers.js';
+import { describeSchedule, displayScheduleTime, frequencies, scheduleClock, weekdayLabels } from './schedule-format.js';
+import { scheduleZone, useServerTime } from './task-time.js';
+import { inRange, scheduleTime, type Schedule } from './timers.js';
 
 const _ = cockpit.gettext;
+
+// PatternFly's 12-hour input accepts only the English day periods used by its menu.
+const pickerClock = new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone: "UTC" });
 
 export interface ScheduleRule {
     id: number;
@@ -48,6 +52,10 @@ const ScheduleFields = ({ rule, update, disabled }: {
     const noDays = weekdays.length === 0;
     const hourly = frequency === "hourly";
     const monthly = frequency === "monthly";
+    const is24Hour = !scheduleClock().resolvedOptions().hour12;
+    const timeHint = is24Hour
+        ? _("Enter a time in 24-hour format, for example 07:05.")
+        : cockpit.format(_("Enter a time, for example $0."), displayScheduleTime("07:05", pickerClock));
 
     const id = prefix + (hourly ? "-minute" : "-monthday");
     const label = hourly ? _("Minute of hour") : _("Day of month");
@@ -103,16 +111,31 @@ const ScheduleFields = ({ rule, update, disabled }: {
             {!hourly &&
             <FormGroup fieldId={prefix + "-time-input"} label={_("Time")} isRequired>
                 <TimePicker
-                    key={String(disabled)} id={prefix + "-time"} aria-label={_("Time")} is24Hour stepMinutes={15} includeSeconds={false}
-                    time={time} onChange={(_, next) => update({ time: next })} isDisabled={disabled}
+                    key={String(disabled)} id={prefix + "-time"} aria-label={_("Time")} is24Hour={is24Hour} stepMinutes={15} includeSeconds={false}
+                    time={is24Hour ? time : displayScheduleTime(time, pickerClock) ?? ""} isDisabled={disabled}
+                    onChange={(event, next, hour, minute, _seconds, valid) => {
+                        if (is24Hour)
+                            update({ time: next });
+                        // On close PatternFly guesses a missing day period from the browser clock.
+                        else if (!event && !time)
+                            update({ time: scheduleTime(next.split(" ")[0]) ?? "" });
+                        else if (valid && hour != null && minute != null && !/\d$/.test(next.trim()))
+                            update({ time: `${hour}:${String(minute).padStart(2, "0")}`.padStart(5, "0") });
+                        else
+                            update({ time: "" });
+                    }}
                     menuAppendTo={() => document.body}
-                    invalidFormatErrorMessage={_("Enter a time in 24-hour format, for example 07:05.")}
-                    invalidMinMaxErrorMessage={_("Enter a time between 00:00 and 23:59.")}
+                    invalidFormatErrorMessage={timeHint}
+                    invalidMinMaxErrorMessage={is24Hour ? _("Enter a time between 00:00 and 23:59.") : timeHint}
                     inputProps={{
                         isRequired: true,
                         "aria-describedby": time ? "task-zone-helper" : prefix + "-time-helper",
                         ...(!time && { validated: "error" }),
-                        onBlur: () => update({ time: time.replace(/^(\d{1,2}):(\d)$/, "$1:0$2") }),
+                        onBlur: event => {
+                            const value = scheduleTime(event.currentTarget.value.replace(/:(\d)$/, ":0$1"));
+                            if (value)
+                                update({ time: value });
+                        },
                     }}
                 />
                 <FormHelper fieldId={prefix + "-time"} helperTextInvalid={!time && _("Enter a time.")} />
@@ -128,6 +151,7 @@ export const TaskSchedule = ({ rules, setRules, disabled, duplicate }: {
     disabled: boolean;
 }) => {
     const manual = rules.length === 0;
+    const serverTime = useServerTime();
     const multiple = rules.length > 1;
     const add = () => {
         const id = manual ? 0 : rules[rules.length - 1].id + 1;
@@ -211,7 +235,7 @@ export const TaskSchedule = ({ rules, setRules, disabled, duplicate }: {
                             </ListItem>
                         ))}
                     </List>
-                    <FormHelper fieldId="task-zone" helperText={_("Times use the server’s local time zone.")} />
+                    <FormHelper fieldId="task-zone" helperText={scheduleZone(serverTime?.zone)} />
                 </Flex>
                 <FormHelper fieldId="task-schedule" helperTextInvalid={duplicate && _("Remove or change duplicate schedules.")} />
             </FormGroup>}

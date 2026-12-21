@@ -124,7 +124,8 @@ QUnit.module("task storage", hooks => {
         });
         try {
             storage = { ...await import("../src/tasks/task-storage.ts"), ...await import("../src/tasks/timer-lifecycle.ts"),
-                ...await import("../src/tasks/task-save.ts"), ...await import("../src/tasks/schedule-format.ts") };
+                ...await import("../src/tasks/task-save.ts"), ...await import("../src/tasks/schedule-format.ts"),
+                ...await import("../src/tasks/task-time.ts") };
             ({ serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();
@@ -140,6 +141,67 @@ QUnit.module("task storage", hooks => {
         overrides = [];
         activeState = "inactive";
         cockpit.dbus = () => ({ call, close() {} });
+    });
+
+    QUnit.test("server timestamps follow the zone at each instant, including both sides of DST", async assert => {
+        let closed = false;
+        const name = "org.freedesktop.timedate1";
+        cockpit.dbus = (service, options) => {
+            assert.strictEqual(service, name);
+            assert.deepEqual(options, { bus: "system" });
+            return {
+                async call(...args) {
+                    assert.deepEqual(args, ["/org/freedesktop/timedate1", "org.freedesktop.DBus.Properties", "Get", [name, "Timezone"]]);
+                    return [{ v: "America/New_York" }];
+                },
+                close() { closed = true },
+            };
+        };
+        const { zone, timestamp } = await storage.readServerTime();
+        assert.true(closed);
+        assert.strictEqual(storage.scheduleZone(zone), "All times use the server’s time zone (America/New_York).");
+        const format = instant => timestamp.format(new Date(instant));
+        assert.true(format("2026-01-01T01:30Z").includes("Dec 31, 2025"));
+        assert.true(format("2026-03-08T06:59Z").includes("1:59 AM"));
+        assert.true(format("2026-03-08T07:00Z").includes("3:00 AM"));
+        assert.notStrictEqual(format("2026-11-01T05:30Z"), format("2026-11-01T06:30Z"));
+    });
+
+    QUnit.test("missing, denied or unrecognized server zones fall back to explicit UTC", async assert => {
+        for (const value of [null, "", "Invalid/Zone"]) {
+            let closed = false;
+            cockpit.dbus = () => ({
+                async call() {
+                    if (value === null)
+                        throw new Error("Access denied");
+                    return [{ v: value }];
+                },
+                close() { closed = true },
+            });
+            const { zone, timestamp } = await storage.readServerTime();
+            assert.true(closed);
+            assert.strictEqual(zone, null);
+            assert.strictEqual(timestamp.resolvedOptions().timeZone, "UTC");
+            assert.true(storage.scheduleZone(zone).includes("unavailable"));
+        }
+    });
+
+    QUnit.test("wall-clock readings use Cockpit's locale without changing the timer", assert => {
+        const service = "cockpit-rsync-5d9ad1ff-e5e5-48f6-8da8-162825f30596.service";
+        const times = ["00:00", "00:45", "02:30", "12:00", "21:30"];
+        const rules = times.map(time => ({ frequency: "daily", time }));
+        const original = serializeTimer(service, rules, true);
+        const language = cockpit.language;
+        try {
+            cockpit.language = "en_US";
+            assert.deepEqual(rules.map(rule => storage.displayScheduleTime(rule.time)), ["12:00 AM", "12:45 AM", "2:30 AM", "12:00 PM", "9:30 PM"]);
+            cockpit.language = "de_DE";
+            assert.deepEqual(rules.map(rule => storage.displayScheduleTime(rule.time)), times);
+            assert.strictEqual(storage.describeSchedule({ frequency: "daily", time: "25:00" }), undefined);
+            assert.deepEqual(serializeTimer(service, rules, true), original);
+        } finally {
+            cockpit.language = language;
+        }
     });
 
     for (const rules of [[], [{ frequency: "daily", time: "02:00" }]]) {
@@ -676,9 +738,9 @@ QUnit.module("task storage", hooks => {
         for (const [rule, label, description] of [
             [{ frequency: "hourly", minute: 0 }, "Hourly", "Every hour, on the hour."],
             [{ frequency: "hourly", minute: 1 }, "Hourly", "Every hour, 1 minute past the hour."],
-            [daily, "Daily", "Every day at 02:00."],
-            [{ frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" }, "Weekly", "Every Monday and Tuesday at 21:00."],
-            [{ frequency: "monthly", day: 31, time: "07:05" }, "Monthly", "On day 31 of every month at 07:05."],
+            [daily, "Daily", "Every day at 2:00 AM."],
+            [{ frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" }, "Weekly", "Every Monday and Tuesday at 9:00 PM."],
+            [{ frequency: "monthly", day: 31, time: "07:05" }, "Monthly", "On day 31 of every month at 7:05 AM."],
         ]) {
             QUnit.test("schedule column and expanded description: " + description, async assert => {
                 const snapshot = await inspect();
@@ -700,7 +762,7 @@ QUnit.module("task storage", hooks => {
             const snapshot = await inspect();
             assert.strictEqual(storage.scheduleSummary(snapshot).label, "3 schedules");
             assert.deepEqual(snapshot.rules.map(storage.describeSchedule), [
-                "Every Monday and Tuesday at 21:00.", "Every Saturday and Sunday at 11:00.", "Every day at 02:00.",
+                "Every Monday and Tuesday at 9:00 PM.", "Every Saturday and Sunday at 11:00 AM.", "Every day at 2:00 AM.",
             ]);
         });
 
