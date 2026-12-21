@@ -235,10 +235,11 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                     aria-label={_("Tasks")}
                     variant="compact"
                     gridBreakPoint="grid-lg"
-                    columns={[_("Name"), _("Status"), _("Schedule"), _("Next run"), { title: "", props: { "aria-label": _("Actions") } }]}
+                    columns={[_("Name"), _("Status"), _("Next run"), { title: "", props: { "aria-label": _("Actions") } }]}
                     rows={list.map((task, index) => {
                         const timer = timers[task.id];
                         const { label, next, severity } = scheduleSummary(timer);
+                        const deadline = next && <time key="next" dateTime={next.toISOString()}>{nextRun.format(next)}</time>;
                         const unsupported = "error" in task;
                         return {
                             props: { key: task.id },
@@ -266,9 +267,13 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                     ? <span key="status" role="img" aria-label={_("Not available")}>&mdash;</span>
                                     : <TaskStatus key="status" value={statuses[task.id]} />,
                                 severity && !unsupported
-                                    ? <span key="schedule"><Icon status={severity}>{severity === "danger" ? <ExclamationCircleIcon /> : <ExclamationTriangleIcon />}</Icon> {label}</span>
-                                    : label,
-                                next ? <time key="next" dateTime={next.toISOString()}>{nextRun.format(next)}</time> : "—",
+                                    ? (
+                                        <span key="next">
+                                            <Icon status={severity}>{severity === "danger" ? <ExclamationCircleIcon /> : <ExclamationTriangleIcon />}</Icon> {label}
+                                            {deadline && <> {deadline}</>}
+                                        </span>
+                                    )
+                                    : deadline ?? (timer === null || timer?.activeState === "active" ? "—" : label),
                                 unsupported ? "" : actions(task),
                             ],
                             expandedContent: !unsupported &&
