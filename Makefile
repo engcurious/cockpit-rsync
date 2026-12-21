@@ -138,8 +138,13 @@ $(TARFILE): $(DIST_TEST) $(SPEC) packaging/arch/PKGBUILD $(LICENSE_FILES)
 		$(COCKPIT_REPO_FILES) $(NODE_MODULES_TEST) $(DIST_TEST) \
 		$(SPEC) packaging/arch/PKGBUILD dist/
 
-$(NODE_CACHE): $(NODE_MODULES_TEST)
-	XZ_OPT=$${XZ_OPT--e} tools/node-archive --check-arch-independent --xz -o '$@'
+$(NODE_CACHE): $(NODE_MODULES_TEST) tools/node-archive THIRD-PARTY-NOTICES.txt
+	# Append the notices inside node_modules before compressing the helper's tar.
+	set -e; tmp=$$(mktemp -d .node-cache.XXXXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	tools/node-archive --check-arch-independent > "$$tmp/node.tar"; \
+	tar --append $(TAR_ARGS) -f "$$tmp/node.tar" --transform 's,^,node_modules/,' THIRD-PARTY-NOTICES.txt; \
+	XZ_OPT=$${XZ_OPT--e} xz "$$tmp/node.tar"; \
+	mv "$$tmp/node.tar.xz" '$@'
 
 node-cache: $(NODE_CACHE)
 
