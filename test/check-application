@@ -523,11 +523,18 @@ class TestApplication(testlib.MachineCase):
                     bus.subscribe = (match, callback, ...rest) => {
                         if (match.member === "PropertiesChanged")
                             window.timerSignal = callback;
+                        if (match.member === "JobRemoved")
+                            window.jobRemoved = callback;
                         return subscribe(match, callback, ...rest);
                     };
                     const call = bus.call.bind(bus);
                     bus.call = (...params) => {
                         const method = params[2];
+                        if (method === "StartUnit" && params[3][0] === window.testService) {
+                            const result = [1, "/test/job", params[3][0], "done"];
+                            window.finishStart = () => window.jobRemoved("", "", "", result);
+                            return Promise.resolve(["/test/job"]);
+                        }
                         if (["CleanUnit", "StartUnit", "EnableUnitFiles", "StopUnit", "DisableUnitFiles"].includes(method)) {
                             window.timerChanges.push(method);
                             return Promise.reject(new Error("Blocked by test"));
@@ -560,7 +567,11 @@ class TestApplication(testlib.MachineCase):
         row = '#app table[aria-label="Tasks"] tbody'
         next_run = f'{row} td[data-label="Next run"]'
         b.wait_text(next_run, "Disabled")
-        b.wait_visible(f'{row} button[aria-label="Run now: Scheduled"]:enabled')
+        run = f'{row} button[aria-label="Run now: Scheduled"]'
+        menu = f'{row} button[aria-label="Actions for Scheduled"]'
+        b.wait_visible(f"{run}:enabled")
+        menu_right = f"ph_find({json.dumps(menu)}).getBoundingClientRect().right"
+        right = b.eval_js(menu_right)
         b.click(f"{row} tr:first-child td:first-child button")
         details = f"{row} tr:last-child dl > :last-child"
         b.wait_text(f"{details} dt", "Schedule")
@@ -570,11 +581,11 @@ class TestApplication(testlib.MachineCase):
 
         # Simulate live state and deadline changes without starting the disposable timer.
         identifier = units[0].removeprefix(f"{directory}/cockpit-rsync-").removesuffix(".service")
-        obj = "/org/freedesktop/systemd1/unit/cockpit_2drsync_2d" + identifier.replace("-", "_2d") + "_2etimer"
+        obj = "/org/freedesktop/systemd1/unit/cockpit_2drsync_2d" + identifier.replace("-", "_2d") + "_2e"
 
-        def signal(iface, **fields):
+        def signal(iface, unit="timer", **fields):
             values = json.dumps({key: {"v": value} for key, value in fields.items()})
-            b.eval_js(f'window.timerSignal("{obj}", "", "", ["org.freedesktop.systemd1.{iface}", {values}, []])')
+            b.eval_js(f'window.timerSignal("{obj}{unit}", "", "", ["org.freedesktop.systemd1.{iface}", {values}, []])')
 
         deadline = b.eval_js("new Date(1900000000000).toISOString()")
         signal("Timer", NextElapseUSecRealtime=1900000000000000)
@@ -582,6 +593,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_in_text(next_run, "Disabled (active)")
         b.wait_visible(f"{next_run} .pf-m-warning")
         b.wait_attr(f"{next_run} time", "datetime", deadline)
+        self.assertAlmostEqual(b.eval_js(menu_right), right, delta=1)
         signal("Unit", UnitFileState="enabled")
         b.wait_text(next_run, b.eval_js("""new Intl.DateTimeFormat(cockpit.language.replace('_', '-'), {
             year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"
@@ -601,6 +613,43 @@ class TestApplication(testlib.MachineCase):
         signal("Unit", ActiveState="inactive", SubState="dead")
         b.wait_text(next_run, "Inactive")
         b.wait_visible(f"{details} dt")
+
+        # Exercise the row controls with a simulated service job and no transfer.
+        stop = f'{row} button[aria-label="Stop: Scheduled"]'
+        items = "[role=menu] [role=menuitem]"
+
+        def check_busy_menu():
+            self.assertAlmostEqual(b.eval_js(menu_right), right, delta=1)
+            b.focus(menu)
+            b.key("Enter")
+            b.wait_count(f"{items}:disabled", 2)
+            b.wait_text("[role=menu] li:first-child [role=menuitem]", "Preview changes")
+            b.wait_text("[role=menu] li:last-child [role=menuitem]", "Edit")
+            b.eval_js(f'document.querySelectorAll("{items}").forEach(item => item.click())')
+            b.key("ArrowDown")
+            b.wait_visible(f"{menu}:focus")
+            b.wait_not_present("[role=dialog], #app form")
+            b.key("Escape")
+            b.wait_not_present(items)
+
+        b.eval_js(f'window.testService = "cockpit-rsync-{identifier}.service"')
+        b.click(run)
+        b.wait_js_cond("typeof window.finishStart === 'function'")
+        b.wait_visible(f"{run}:disabled")
+        check_busy_menu()
+        signal("Unit", "service", ActiveState="activating", SubState="start")
+        b.eval_js("window.finishStart()")
+        b.wait_visible(f"{stop}:enabled")
+        check_busy_menu()
+        signal("Unit", "service", ActiveState="deactivating", SubState="stop")
+        b.wait_visible(f"{stop}:disabled")
+        check_busy_menu()
+        signal("Unit", "service", ActiveState="inactive", SubState="dead")
+        b.wait_visible(f"{run}:enabled")
+        b.click(menu)
+        b.wait_count(f"{items}:enabled", 2)
+        b.key("Escape")
+        b.wait_not_present(items)
         self.assertEqual(m.execute(f"stat -c '%i %y' {timer}"), before)
         self.assertEqual(b.eval_js("window.timerChanges"), ["CleanUnit"])
         b.go(f"#/tasks/{identifier}/edit")
@@ -809,6 +858,16 @@ class TestApplication(testlib.MachineCase):
         source = f"{rows} dd:contains('Photos')"
         self.assertEqual(b.eval_js(f"ph_find({json.dumps(source)}).innerText"), long_source)
         self.assertTrue(b.eval_js("document.querySelector('table').scrollWidth <= document.documentElement.clientWidth"))
+        b.wait_count(f'{rows} button[aria-label^="Actions for"]', 2)
+        for layout in ("mobile", "dark", "desktop"):
+            b.set_layout(layout)
+            b.wait_js_cond("""ph_select('#app table button[aria-label^="Actions for"]').every(toggle => {
+                const cell = toggle.closest('td');
+                const right = cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight);
+                const menu = toggle.getBoundingClientRect();
+                const run = cell.querySelector('button').getBoundingClientRect();
+                return Math.abs(menu.right - right) < 1 && run.right < menu.left;
+            })""")
         for name in ("Daily backup", "Recovered"):
             b.click(f'{rows}:has(button[aria-label="Actions for {name}"]) td:first-child button')
         b.wait_count(f'{toggle}[aria-expanded="true"]', 2)

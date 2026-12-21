@@ -27,6 +27,7 @@ import { PlayIcon } from '@patternfly/react-icons/dist/esm/icons/play-icon.js';
 import { StopIcon } from '@patternfly/react-icons/dist/esm/icons/stop-icon.js';
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
 import { ActionsColumn } from '@patternfly/react-table';
+import '@patternfly/react-styles/css/utilities/Display/display.css';
 
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
@@ -187,7 +188,10 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
         const label = stop ? _("Stop") : _("Run now");
         const disabled = !canRun(value) || starting[task.id];
         return (
-            <Flex alignItems={{ default: "alignItemsCenter" }} flexWrap={{ md: "nowrap" }} spaceItems={{ default: "spaceItemsXs" }}>
+            <Flex
+                justifyContent={{ default: "justifyContentFlexEnd" }} alignItems={{ default: "alignItemsCenter" }}
+                flexWrap={{ md: "nowrap" }} spaceItems={{ default: "spaceItemsXs" }}
+            >
                 <Button
                     variant="secondary" size="sm" icon={stop ? <StopIcon /> : <PlayIcon />}
                     aria-label={cockpit.format(_("$0: $1"), label, task.name)}
@@ -195,7 +199,6 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                 >
                     {label}
                 </Button>
-                {!stop &&
                 <ActionsColumn
                     rowData={{ actionProps: { shouldFocusToggleOnSelect: true } }}
                     actionsToggle={({ toggleRef, onToggle, isOpen }) => (
@@ -206,10 +209,10 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                         />
                     )}
                     items={[
-                        { title: _("Preview changes"), onClick: () => showPreview(task) },
+                        { title: _("Preview changes"), isDisabled: stop || starting[task.id], onClick: () => showPreview(task) },
                         { title: _("Edit"), isDisabled: disabled, onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) }
                     ]}
-                />}
+                />
             </Flex>
         );
     };
@@ -274,7 +277,8 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                         </span>
                                     )
                                     : deadline ?? (timer === null || timer?.activeState === "active" ? "—" : label),
-                                unsupported ? "" : actions(task),
+                                // Let actions use the empty label's space in the responsive grid.
+                                unsupported ? "" : { title: actions(task), props: { className: "pf-v6-u-display-table-cell" } },
                             ],
                             expandedContent: !unsupported &&
                                 <div className="task-details">
