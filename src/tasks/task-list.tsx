@@ -274,7 +274,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                                         <DescriptionListTerm>{_("Destination")}</DescriptionListTerm>
                                                         <DescriptionListDescription>{task.destination}</DescriptionListDescription>
                                                     </DescriptionListGroup>
-                                                    <DescriptionListGroup>
+                                                    <DescriptionListGroup className="pf-v6-u-mt-md">
                                                         <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
                                                         <DescriptionListDescription>
                                                             <time dateTime={task.created}>{serverTime?.timestamp.format(new Date(task.created)) ?? "…"}</time>
