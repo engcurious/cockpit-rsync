@@ -5,11 +5,17 @@ pkgdesc='Cockpit interface for rsync'
 arch=('x86_64')
 url='https://github.com/engcurious/cockpit-rsync'
 license=(LGPL)
+depends=(
+  'cockpit>=318'
+  'rsync>=3.2.4'
+  'python'
+  'systemd>=252.3'
+  'coreutils'
+)
 source=("SOURCE" "NODE_CACHE")
 sha256sums=('SKIP' 'SKIP')
 
 package() {
-  depends=(cockpit rsync)
   cd $pkgname
   ln -sf ../node_modules
   rm -rf dist runtime-npm-modules.txt metafile.json

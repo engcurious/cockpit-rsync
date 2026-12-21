@@ -33,8 +33,16 @@ BuildRequires: /usr/bin/node
 BuildRequires: nodejs-esbuild
 %endif
 
-Requires: cockpit-bridge
-Requires: rsync
+Requires: cockpit-bridge >= 318
+Requires: rsync >= 3.2.4
+Requires: python3
+Requires: coreutils
+# EL9 backported the GetUnitFileLinks user-scope fix in 252-18.
+%if 0%{?rhel} == 9
+Requires: systemd >= 252-18
+%else
+Requires: systemd >= 252.3
+%endif
 
 %{NPM_PROVIDES}
 
