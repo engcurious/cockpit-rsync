@@ -23,11 +23,13 @@ import { CheckCircleIcon } from '@patternfly/react-icons/dist/esm/icons/check-ci
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
 import { ExclamationCircleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon.js';
 import { ExclamationTriangleIcon } from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon.js';
+import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons/dist/esm/icons/outlined-question-circle-icon.js';
 import { PlayIcon } from '@patternfly/react-icons/dist/esm/icons/play-icon.js';
 import { StopIcon } from '@patternfly/react-icons/dist/esm/icons/stop-icon.js';
 import { SyncAltIcon } from '@patternfly/react-icons/dist/esm/icons/sync-alt-icon.js';
 import { ActionsColumn } from '@patternfly/react-table';
 import '@patternfly/react-styles/css/utilities/Display/display.css';
+import '@patternfly/react-styles/css/utilities/Spacing/spacing.css';
 
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
@@ -135,16 +137,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
         return <Bullseye><Spinner aria-label={_("Loading tasks")} /></Bullseye>;
 
     const create = <Button variant="primary" onClick={() => cockpit.location.go("/tasks/add")}>{_("Create task")}</Button>;
-    if (list && !list.length && !result) {
-        return (
-            <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("No tasks")}>
-                <EmptyStateBody>
-                    {_("Create a task to synchronize files from one or more sources to a destination.")}
-                </EmptyStateBody>
-                <EmptyStateFooter>{create}</EmptyStateFooter>
-            </EmptyState>
-        );
-    }
+    const empty = list?.length === 0 && !result;
 
     const showPreview = ({ sources, destination, recursive, times, perms, links }: PreviewRequest) => {
         if (!dialogs.isActive())
@@ -229,10 +222,29 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
             {!list && <Alert isInline variant="danger" title={_("Could not load tasks. Check your systemd user session and configuration directory.")} />}
             {list && list.length > 0 && serverTime?.zone === null &&
             <Alert isInline variant="warning" title={_("The server’s time zone is unavailable. Next run and Created are shown in UTC.")} />}
-            <Card isPlain>
-                <CardHeader actions={{ actions: create }}>
-                    <CardTitle component="h2">{_("Tasks")}</CardTitle>
+            <Card isPlain isFullHeight={empty}>
+                <CardHeader className="pf-v6-u-pt-0" actions={{ actions: !empty && create }}>
+                    <Flex alignItems={{ default: "alignItemsCenter" }} spaceItems={{ default: "spaceItemsSm" }}>
+                        <CardTitle component="h1">{_("Tasks")}</CardTitle>
+                        <Popover
+                            headerContent={_("File synchronization")} headerComponent="h2"
+                            bodyContent={_("This application uses rsync to synchronize files and directories. Tasks can be run manually or automatically on a schedule.")}
+                            closeBtnAriaLabel={_("Close")} position="bottom-start" maxWidth="min(20rem, 72vw)"
+                        >
+                            <Button
+                                variant="plain" hasNoPadding icon={<OutlinedQuestionCircleIcon />}
+                                aria-label={cockpit.format(_("Help for $0"), _("Tasks"))}
+                            />
+                        </Popover>
+                    </Flex>
                 </CardHeader>
+                {empty &&
+                <EmptyState isFullHeight icon={SyncAltIcon} headingLevel="h2" titleText={_("No tasks")}>
+                    <EmptyStateBody>
+                        {_("Create a task to synchronize files from one or more sources to a destination.")}
+                    </EmptyStateBody>
+                    <EmptyStateFooter>{create}</EmptyStateFooter>
+                </EmptyState>}
                 {list && list.length > 0 &&
                 <ListingTable
                     aria-label={_("Tasks")}

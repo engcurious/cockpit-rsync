@@ -7,7 +7,6 @@
 import React, { useEffect, useState } from 'react';
 import { Page, PageSection } from '@patternfly/react-core/dist/esm/components/Page/index.js';
 import { Tab, Tabs, TabTitleText } from '@patternfly/react-core/dist/esm/components/Tabs/index.js';
-import { Title } from '@patternfly/react-core/dist/esm/components/Title/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 
 import cockpit from 'cockpit';
@@ -80,7 +79,7 @@ const Overview = ({ activeTab, result, taskResult }: {
                 <Tabs
                     activeKey={activeTab}
                     onSelect={(_, key) => cockpit.location.go(key === "connections" ? "/connections" : "/")}
-                    aria-label={_("rsync")}
+                    aria-label={_("File synchronization")}
                 >
                     <Tab eventKey="tasks" title={<TabTitleText>{_("Tasks")}</TabTitleText>} className="pf-m-fill">
                         {activeTab === "tasks" && tasks}
@@ -94,13 +93,8 @@ const Overview = ({ activeTab, result, taskResult }: {
         : tasks;
 
     return (
-        <>
-            <PageSection hasBodyWrapper={false}>
-                <Title headingLevel="h1">{_("rsync")}</Title>
-            </PageSection>
-            <PageSection isFilled hasBodyWrapper={false}>
-                {content}
-            </PageSection>
-        </>
+        <PageSection isFilled hasBodyWrapper={false}>
+            {content}
+        </PageSection>
     );
 };

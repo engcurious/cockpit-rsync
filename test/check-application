@@ -30,7 +30,11 @@ class TestApplication(testlib.MachineCase):
         b = self.browser
 
         self.login_and_go("/rsync", superuser=False)
-        b.wait_text("#app h1", "rsync")
+        b.switch_to_top()
+        b.wait_text("#host-apps a[href='/rsync']", "File synchronization")
+        b.enter_page("/rsync")
+        b.wait_text("#app h1", "Tasks")
+        self.assertEqual(b.eval_js("document.title"), "File synchronization")
         if connections_enabled:
             b.wait_text(selected, "Tasks")
             b.wait_text(other, "Connections")
@@ -38,7 +42,18 @@ class TestApplication(testlib.MachineCase):
             b.wait_not_present('#app [role="tablist"], #app [role="tab"], #app [role="tabpanel"]')
         b.wait_text(f"{panel} h2", "No tasks")
         b.wait_in_text(panel, "Create a task to synchronize files from one or more sources to a destination.")
-        b.wait_text(f"{panel} button:enabled", "Create task")
+        trigger = f"{panel} .pf-v6-c-empty-state button:enabled"
+        b.wait_text(trigger, "Create task")
+        help_button = "button[aria-label='Help for Tasks']"
+        b.focus(help_button)
+        b.key("Enter")
+        b.wait_text("[role=dialog] h2", "File synchronization")
+        b.wait_in_text("[role=dialog]", "This application uses rsync to synchronize files and directories. "
+                       "Tasks can be run manually or automatically on a schedule.")
+        b.wait_visible("[role=dialog] button:focus")
+        b.key("Escape")
+        b.wait_not_present("[role=dialog]")
+        b.wait_visible(f"{help_button}:focus")
         if not connections_enabled:
             return
 
@@ -46,7 +61,6 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(selected, "Connections")
         b.wait_text(f"{panel} h2", "No connections")
         b.wait_in_text(panel, "Add a connection to a remote machine to use it in synchronization tasks.")
-        trigger = f"{panel} button:enabled"
         breadcrumb = "#app nav a"
         test_button = "#app form section button:disabled"
         add_button = "#app form button:disabled:contains('Add connection')"
@@ -148,7 +162,7 @@ class TestApplication(testlib.MachineCase):
     def testGerman(self):
         b = self.browser
         self.login_and_go("/rsync", superuser=False)
-        trigger = f"{panel} button:enabled"
+        trigger = f"{panel} .pf-v6-c-empty-state button:enabled"
         breadcrumb = "#app nav a"
         auth = "#connection-authentication"
         test_button = "#app form section button:disabled"
@@ -162,12 +176,19 @@ class TestApplication(testlib.MachineCase):
         b.click("#display-language-modal [data-value='de-de'] button")
         b.click("#display-language-modal footer button:contains('Select')")
         b.wait_visible("#content")
-        b.wait_text("#host-apps a[href='/rsync']", "rsync")
-        self.assertIn("rsync", b.call_js_func("ph_text", "head title"))
+        b.wait_text("#host-apps a[href='/rsync']", "Dateisynchronisierung")
+        self.assertIn("Dateisynchronisierung", b.call_js_func("ph_text", "head title"))
 
         b.go("/rsync")
         b.enter_page("/rsync")
-        b.wait_text("#app h1", "rsync")
+        b.wait_text("#app h1", "Aufgaben")
+        self.assertEqual(b.eval_js("document.title"), "Dateisynchronisierung")
+        b.click("button[aria-label='Hilfe zu: Aufgaben']")
+        b.wait_text("[role=dialog] h2", "Dateisynchronisierung")
+        b.wait_in_text("[role=dialog]", "Diese Anwendung verwendet rsync, um Dateien und Verzeichnisse zu synchronisieren. "
+                       "Aufgaben können manuell oder automatisch nach einem Zeitplan ausgeführt werden.")
+        b.click("[role=dialog] button[aria-label='Schließen']")
+        b.wait_not_present("[role=dialog]")
         if connections_enabled:
             b.wait_text(selected, "Aufgaben")
             b.wait_text(other, "Verbindungen")
@@ -718,7 +739,7 @@ class TestApplication(testlib.MachineCase):
     def testCreateTask(self):
         b = self.browser
         self.login_and_go("/rsync", superuser=False)
-        trigger = f"{panel} button:enabled"
+        trigger = f"{panel} button:enabled:contains('Create task')"
         task_heading = (selected, "Tasks") if connections_enabled else ("#app h2", "No tasks")
         sources = "#app input[type=text][id^='task-source-']"
         add = "#app form button:contains('Add source')"
@@ -831,7 +852,11 @@ class TestApplication(testlib.MachineCase):
         b.wait_in_text("#app", "Task Daily backup saved.")
         if connections_enabled:
             b.wait_text('#app [role=tab][aria-selected=true]', "Tasks")
-        b.wait_text("#app h2:contains('Tasks')", "Tasks")
+        b.wait_text("#app h1", "Tasks")
+        b.click("button[aria-label='Help for Tasks']")
+        b.wait_text("[role=dialog] h2", "File synchronization")
+        b.click("#app h1")
+        b.wait_not_present("[role=dialog]")
         table = '#app table[aria-label="Tasks"]'
         rows = f"{table} tbody"
         b.wait_count(rows, 1)
@@ -1274,7 +1299,7 @@ class TestApplication(testlib.MachineCase):
             for route in ("connections", "connections/add", f"connections/{uuid.uuid4()}/edit"):
                 b.go(f"#/{route}")
                 b.wait_js_cond("location.hash === '#/'")
-                b.wait_text("#app h1", "rsync")
+                b.wait_text("#app h1", "Tasks")
                 b.wait_text("#app h2", "No tasks")
                 b.wait_not_present('#app [role=tablist], #connection-name')
                 self.assertEqual(b.eval_js("window.profileOperations"), [])

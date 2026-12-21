@@ -12,7 +12,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1\n"
 
-#: src/index.html:20 src/app.tsx:71 src/app.tsx:78 src/manifest.json:0
+#: src/index.html:20 src/app.tsx:82 src/tasks/task-list.tsx:230 src/manifest.json:0
+msgid "File synchronization"
+msgstr "Dateisynchronisierung"
+
+#: src/tasks/task-list.tsx:231
+msgid "This application uses rsync to synchronize files and directories. Tasks can be run manually or automatically on a schedule."
+msgstr "Diese Anwendung verwendet rsync, um Dateien und Verzeichnisse zu synchronisieren. Aufgaben können manuell oder automatisch nach einem Zeitplan ausgeführt werden."
+
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:5
 msgid "rsync"
 msgstr "rsync"
@@ -111,12 +118,13 @@ msgstr "Fehlgeschlagen"
 msgid "Unknown"
 msgstr "Unbekannt"
 
-#: src/app.tsx:80 src/tasks/task-list.tsx:82 src/tasks/task-list.tsx:86
-#: src/tasks/task-form.tsx:181 src/tasks/task-form.tsx:319
+#: src/app.tsx:84 src/tasks/task-list.tsx:228 src/tasks/task-list.tsx:236
+#: src/tasks/task-list.tsx:250 src/tasks/task-form.tsx:192
+#: src/tasks/task-form.tsx:345 src/tasks/task-form.tsx:366
 msgid "Tasks"
 msgstr "Aufgaben"
 
-#: src/tasks/task-list.tsx:49
+#: src/tasks/task-list.tsx:242
 msgid "No tasks"
 msgstr "Keine Aufgaben"
 
@@ -204,11 +212,11 @@ msgstr "Die gespeicherte Aufgabe wurde in der Aufgabenliste nicht gefunden."
 msgid "Task ID: $0"
 msgstr "Aufgaben-ID: $0"
 
-#: src/tasks/task-list.tsx:51
+#: src/tasks/task-list.tsx:244
 msgid "Create a task to synchronize files from one or more sources to a destination."
 msgstr "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen mit einem Ziel zu synchronisieren."
 
-#: src/tasks/task-list.tsx:46 src/tasks/task-form.tsx:198
+#: src/tasks/task-list.tsx:139 src/tasks/task-form.tsx:209
 msgid "Create task"
 msgstr "Aufgabe erstellen"
 
@@ -710,11 +718,12 @@ msgstr "Lokaler Rechner"
 msgid "Remote machine"
 msgstr "Entfernter Rechner"
 
-#: src/tasks/task-form.tsx:45 src/rsync/preview.tsx:176
+#: src/tasks/task-list.tsx:74 src/tasks/task-list.tsx:232
+#: src/tasks/task-form.tsx:50 src/rsync/preview.tsx:176
 msgid "Close"
 msgstr "Schließen"
 
-#: src/tasks/task-form.tsx:48
+#: src/tasks/task-list.tsx:236 src/tasks/task-form.tsx:53
 msgid "Help for $0"
 msgstr "Hilfe zu: $0"
 
