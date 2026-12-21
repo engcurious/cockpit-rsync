@@ -17,6 +17,7 @@ import { usePageLocation } from 'hooks';
 import { ConnectionFormPage } from './connections/connection-form.jsx';
 import { Connections, EditConnection } from './connections/connection-list.jsx';
 import type { SaveConnectionResult } from './connections/connections.js';
+import { SHOW_CONNECTIONS } from './features.js';
 import { TaskFormPage } from './tasks/task-form.jsx';
 import { Tasks } from './tasks/task-list.jsx';
 import type { SaveTaskResult } from './tasks/task-storage.js';
@@ -26,17 +27,23 @@ const _ = cockpit.gettext;
 export const Application = () => {
     const { path } = usePageLocation();
     const route = path.join("/");
+    const redirect = !SHOW_CONNECTIONS && (route === "connections" || route.startsWith("connections/"));
     const editing = path[path.length - 1] === "edit";
     const editId = path.length === 3 ? path[1] : "";
     const [result, setResult] = useState<SaveConnectionResult | null>(null);
     const [taskResult, setTaskResult] = useState<SaveTaskResult | null>(null);
 
     useEffect(() => {
+        if (redirect)
+            cockpit.location.replace("/");
         if (route !== "connections")
             setResult(null);
         if (route !== "")
             setTaskResult(null);
-    }, [route]);
+    }, [redirect, route]);
+
+    if (redirect)
+        return null;
 
     const handleSaved = (saved: SaveConnectionResult) => {
         setResult(saved);
@@ -65,12 +72,10 @@ const Overview = ({ activeTab, result, taskResult }: {
     activeTab: string;
     result: SaveConnectionResult | null;
     taskResult: SaveTaskResult | null;
-}) => (
-    <>
-        <PageSection hasBodyWrapper={false}>
-            <Title headingLevel="h1">{_("rsync")}</Title>
-        </PageSection>
-        <PageSection isFilled hasBodyWrapper={false}>
+}) => {
+    const tasks = <WithDialogs><Tasks result={taskResult} /></WithDialogs>;
+    const content = SHOW_CONNECTIONS
+        ? (
             <Stack>
                 <Tabs
                     activeKey={activeTab}
@@ -78,13 +83,24 @@ const Overview = ({ activeTab, result, taskResult }: {
                     aria-label={_("rsync")}
                 >
                     <Tab eventKey="tasks" title={<TabTitleText>{_("Tasks")}</TabTitleText>} className="pf-m-fill">
-                        {activeTab === "tasks" && <WithDialogs><Tasks result={taskResult} /></WithDialogs>}
+                        {activeTab === "tasks" && tasks}
                     </Tab>
                     <Tab eventKey="connections" title={<TabTitleText>{_("Connections")}</TabTitleText>} className="pf-m-fill">
                         {activeTab === "connections" && <Connections result={result} />}
                     </Tab>
                 </Tabs>
             </Stack>
-        </PageSection>
-    </>
-);
+        )
+        : tasks;
+
+    return (
+        <>
+            <PageSection hasBodyWrapper={false}>
+                <Title headingLevel="h1">{_("rsync")}</Title>
+            </PageSection>
+            <PageSection isFilled hasBodyWrapper={false}>
+                {content}
+            </PageSection>
+        </>
+    );
+};

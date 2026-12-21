@@ -5,10 +5,20 @@
 # "class Browser" and "class MachineCase" for the available API.
 
 import json
+import re
 import uuid
+from pathlib import Path
 
 import dialoglib
 import testlib
+
+# Use the same flag as the build so a missing tab can't silently skip enabled tests.
+features = (Path(__file__).resolve().parents[1] / "src/features.ts").read_text()
+show_connections, = re.findall(r"export const SHOW_CONNECTIONS\s*=\s*(true|false)", features)
+connections_enabled = show_connections == "true"
+panel = '#app [role="tabpanel"]:not([hidden])' if connections_enabled else "#app"
+selected = '#app [role="tab"][aria-selected="true"]'
+other = '#app [role="tab"][aria-selected="false"]'
 
 
 # Nondestructive tests all run in the same running VM. This allows them to run in Packit, Fedora, and
@@ -20,15 +30,18 @@ class TestApplication(testlib.MachineCase):
         b = self.browser
 
         self.login_and_go("/rsync", superuser=False)
-        selected = '#app [role="tab"][aria-selected="true"]'
-        other = '#app [role="tab"][aria-selected="false"]'
-        panel = '#app [role="tabpanel"]:not([hidden])'
         b.wait_text("#app h1", "rsync")
-        b.wait_text(selected, "Tasks")
-        b.wait_text(other, "Connections")
+        if connections_enabled:
+            b.wait_text(selected, "Tasks")
+            b.wait_text(other, "Connections")
+        else:
+            b.wait_not_present('#app [role="tablist"], #app [role="tab"], #app [role="tabpanel"]')
         b.wait_text(f"{panel} h2", "No tasks")
         b.wait_in_text(panel, "Create a task to synchronize files from one or more sources to a destination.")
         b.wait_text(f"{panel} button:enabled", "Create task")
+        if not connections_enabled:
+            return
+
         b.click(other)
         b.wait_text(selected, "Connections")
         b.wait_text(f"{panel} h2", "No connections")
@@ -132,6 +145,14 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(selected, "Tasks")
         b.wait_text(trigger, "Create task")
 
+    def testGerman(self):
+        b = self.browser
+        self.login_and_go("/rsync", superuser=False)
+        trigger = f"{panel} button:enabled"
+        breadcrumb = "#app nav a"
+        auth = "#connection-authentication"
+        test_button = "#app form section button:disabled"
+        b.wait_text(trigger, "Create task")
         # change language to German
         b.switch_to_top()
         # the menu and dialog changed several times
@@ -147,8 +168,9 @@ class TestApplication(testlib.MachineCase):
         b.go("/rsync")
         b.enter_page("/rsync")
         b.wait_text("#app h1", "rsync")
-        b.wait_text(selected, "Aufgaben")
-        b.wait_text(other, "Verbindungen")
+        if connections_enabled:
+            b.wait_text(selected, "Aufgaben")
+            b.wait_text(other, "Verbindungen")
         b.wait_text(f"{panel} h2", "Keine Aufgaben")
         b.wait_in_text(panel, "Erstellen Sie eine Aufgabe, um Dateien aus einer oder mehreren Quellen "
                        "mit einem Ziel zu synchronisieren.")
@@ -158,8 +180,11 @@ class TestApplication(testlib.MachineCase):
         b.wait_text(breadcrumb, "Aufgaben")
         for text in ("Aufgabendetails", "Quelle", "Pfade", "Ziel", "Pfad"):
             b.wait_in_text("#app form", text)
-        b.wait_count("#app form option:checked:contains('Lokaler Rechner')", 2)
-        b.wait_count("#app form option:disabled:contains('Entfernter Rechner')", 2)
+        if connections_enabled:
+            b.wait_count("#app form option:checked:contains('Lokaler Rechner')", 2)
+            b.wait_count("#app form option:disabled:contains('Entfernter Rechner')", 2)
+        else:
+            b.wait_not_present("#task-source-machine, #task-destination-machine")
         b.wait_text("#app form button[type=submit]:disabled", "Erstellen")
         b.wait_visible("#app form button:disabled:contains('Änderungen anzeigen')")
         b.click("#app form button:contains('Quelle hinzufügen')")
@@ -203,6 +228,9 @@ class TestApplication(testlib.MachineCase):
         b.click("[role=dialog] button[aria-label='Schließen']")
         b.wait_not_present("[role=dialog]")
         b.click("#app form button:contains('Abbrechen')")
+        if not connections_enabled:
+            b.wait_text("#app h2", "Keine Aufgaben")
+            return
         b.wait_text(selected, "Aufgaben")
         b.click(other)
         b.wait_text(selected, "Verbindungen")
@@ -569,11 +597,21 @@ class TestApplication(testlib.MachineCase):
         self.assertEqual(m.execute(f"stat -c '%i %y' {timer}"), before)
         self.assertEqual(b.eval_js("window.timerChanges"), ["CleanUnit"])
 
+    def checkMachines(self):
+        b = self.browser
+        for machine in ("#task-source-machine", "#task-destination-machine"):
+            if not connections_enabled:
+                b.wait_not_present(machine)
+                continue
+            b.wait_count(f"{machine} option", 2)
+            b.wait_count(f"{machine} option:enabled:checked:contains('Local machine')", 1)
+            b.wait_count(f"{machine} option:disabled:contains('Remote machine')", 1)
+
     def testCreateTask(self):
         b = self.browser
         self.login_and_go("/rsync", superuser=False)
-        trigger = '#app [role="tabpanel"]:not([hidden]) button:enabled'
-        selected = '#app [role="tab"][aria-selected="true"]'
+        trigger = f"{panel} button:enabled"
+        task_heading = (selected, "Tasks") if connections_enabled else ("#app h2", "No tasks")
         sources = "#app input[type=text][id^='task-source-']"
         add = "#app form button:contains('Add source')"
         remove = "#app form button[aria-label^='Remove source ']"
@@ -586,7 +624,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_js_cond("window.location.hash === '#/tasks/add'")
         b.eval_js("window.history.back()")
         b.enter_page("/rsync")
-        b.wait_text(selected, "Tasks")
+        b.wait_text(*task_heading)
         b.switch_to_top()
         b.eval_js("window.history.forward()")
         b.enter_page("/rsync")
@@ -596,10 +634,7 @@ class TestApplication(testlib.MachineCase):
         b.wait_text("#app h1", "Create task")
         for section in ("Task details", "Source", "Destination", "Synchronization options", "Schedule"):
             b.wait_visible(f"#app form h2:contains('{section}')")
-        for machine in ("#task-source-machine", "#task-destination-machine"):
-            b.wait_count(f"{machine} option", 2)
-            b.wait_count(f"{machine} option:enabled:checked:contains('Local machine')", 1)
-            b.wait_count(f"{machine} option:disabled:contains('Remote machine')", 1)
+        self.checkMachines()
         b.wait_text("#app form button[type=submit]:disabled", "Create")
         b.wait_visible("#app form button:disabled:contains('Preview changes')")
 
@@ -642,13 +677,13 @@ class TestApplication(testlib.MachineCase):
         b.wait_not_present(remove)
         b.wait_count("#app form button:disabled", 2)
         b.click("#app form button:contains('Cancel')")
-        b.wait_text(selected, "Tasks")
+        b.wait_text(*task_heading)
         b.click(trigger)
         check_empty()
         b.set_input_text(sources, "/discard")
         b.click(add)
         b.click("#app nav a")
-        b.wait_text(selected, "Tasks")
+        b.wait_text(*task_heading)
         b.click(trigger)
         check_empty()
 
@@ -686,7 +721,9 @@ class TestApplication(testlib.MachineCase):
         b.set_input_text("#task-destination", f"{root}/dest/")
         b.eval_js("document.querySelector('form').requestSubmit(); document.querySelector('form').requestSubmit()")
         b.wait_in_text("#app", "Task Daily backup saved.")
-        b.wait_text('#app [role=tab][aria-selected=true]', "Tasks")
+        if connections_enabled:
+            b.wait_text('#app [role=tab][aria-selected=true]', "Tasks")
+        b.wait_text("#app h2:contains('Tasks')", "Tasks")
         table = '#app table[aria-label="Tasks"]'
         rows = f"{table} tbody"
         b.wait_count(rows, 1)
@@ -766,12 +803,19 @@ class TestApplication(testlib.MachineCase):
         b.wait_count(f'{toggle}[aria-expanded="false"]', 2)
         self.assertNotIn("could not be verified", b.text("#app"))
 
-        b.click('#app [role=tab]:contains("Connections")')
-        b.wait_visible("#app button:contains('Add connection')")
+        if connections_enabled:
+            b.click('#app [role=tab]:contains("Connections")')
+            b.wait_visible("#app button:contains('Add connection')")
+        else:
+            b.click("#app button:contains('Create task')")
+            b.wait_visible("#task-name")
         identifier = str(uuid.uuid4())
         path = f"{directory}/cockpit-rsync-{identifier}.service"
         m.execute(f"cp -p {files[0]} {path}; echo RemainAfterExit=yes >> {path}")
-        b.click('#app [role=tab]:contains("Tasks")')
+        if connections_enabled:
+            b.click('#app [role=tab]:contains("Tasks")')
+        else:
+            b.click("#app form button:contains('Cancel')")
         b.wait_count(rows, 3)
         b.wait_count(toggle, 2)
         b.wait_count(f'{rows} button[aria-label^="Actions for"]', 2)
@@ -905,6 +949,7 @@ class TestApplication(testlib.MachineCase):
         b.reload()
         b.enter_page("/rsync")
         b.wait_text(submit, "Save changes")
+        self.checkMachines()
         b.wait_val("#task-name", "Original")
         b.wait_val("#task-source-0", f"{root}/second")
         b.wait_val("#task-source-1", f"{root}/first/")
@@ -965,7 +1010,7 @@ class TestApplication(testlib.MachineCase):
 
     def testTaskDiscoveryFailure(self):
         b = self.browser
-        self.login_and_go("/rsync#/connections", superuser=False)
+        self.login_and_go("/rsync#/connections" if connections_enabled else "/rsync#/tasks/add", superuser=False)
         b.eval_js("""(() => {
             const dbus = cockpit.dbus;
             cockpit.dbus = (...args) => {
@@ -977,7 +1022,10 @@ class TestApplication(testlib.MachineCase):
                 return bus;
             };
         })()""")
-        b.click('#app [role=tab]:contains("Tasks")')
+        if connections_enabled:
+            b.click('#app [role=tab]:contains("Tasks")')
+        else:
+            b.click("#app form button:contains('Cancel')")
         b.wait_in_text("#app", "Could not load tasks.")
         b.wait_visible("#app button:contains('Create task')")
         self.assertNotIn("No tasks", b.text("#app"))
@@ -1095,6 +1143,27 @@ class TestApplication(testlib.MachineCase):
 
     def testConnections(self):
         b = self.browser
+        if not connections_enabled:
+            self.login_and_go("/rsync", superuser=False)
+            b.wait_text("#app h2", "No tasks")
+            b.eval_js("""(() => {
+                const spawn = cockpit.spawn;
+                window.profileOperations = [];
+                cockpit.spawn = (args, ...options) => {
+                    if (["list", "create", "update"].includes(args.at(-1)))
+                        window.profileOperations.push(args.at(-1));
+                    return spawn(args, ...options);
+                };
+            })()""")
+            for route in ("connections", "connections/add", f"connections/{uuid.uuid4()}/edit"):
+                b.go(f"#/{route}")
+                b.wait_js_cond("location.hash === '#/'")
+                b.wait_text("#app h1", "rsync")
+                b.wait_text("#app h2", "No tasks")
+                b.wait_not_present('#app [role=tablist], #connection-name')
+                self.assertEqual(b.eval_js("window.profileOperations"), [])
+            return
+
         m = self.machine
         directory = "/home/admin/.config/cockpit-rsync/connections"
         self.restore_dir("/home/admin/.config")

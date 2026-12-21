@@ -24,6 +24,7 @@ import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
 import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
+import { SHOW_CONNECTIONS } from '../features.js';
 import { Preview } from '../rsync/preview.js';
 import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
 import { scheduleRule, TaskSchedule } from './task-schedule.jsx';
@@ -273,11 +274,11 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
                     </FormGroup>
                 </FormSection>
                 <FormSection title={_("Source")} titleElement="h2">
-                    <MachineSelect id="task-source-machine" />
+                    {SHOW_CONNECTIONS && <MachineSelect id="task-source-machine" />}
                     <SourcePaths sources={sources} setSources={setSources} />
                 </FormSection>
                 <FormSection title={_("Destination")} titleElement="h2">
-                    <MachineSelect id="task-destination-machine" />
+                    {SHOW_CONNECTIONS && <MachineSelect id="task-destination-machine" />}
                     <FormGroup label={_("Path")} fieldId="task-destination" isRequired>
                         <FolderInput id="task-destination" path={destination} setPath={setDestination} browseLabel={_("Browse for destination folder")} />
                     </FormGroup>
