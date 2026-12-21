@@ -27,3 +27,9 @@ No additional background daemon or database is required.
 ## Project status
 
 Currently under active development. Local synchronization is supported. Remote synchronization is planned for a future release.
+
+## License
+
+Original cockpit-rsync source code is licensed under the [GNU Lesser General Public License, version 2.1 or later](LICENSE).
+
+Third-party components have their own licenses. See [LICENSES/](LICENSES/) and [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for license texts and attribution.
