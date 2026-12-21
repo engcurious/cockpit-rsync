@@ -4,6 +4,8 @@ A lightweight [Cockpit](https://cockpit-project.org/) extension for managing fil
 
 Create, preview, run and monitor synchronization tasks directly from the Cockpit web interface.
 
+[![Cockpit Rsync tasks](docs/screenshots/cockpit-rsync-tasks.png)](docs/screenshots/cockpit-rsync-tasks.png)
+
 ## Features
 
 - Create and edit synchronization tasks.
