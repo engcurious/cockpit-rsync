@@ -17,9 +17,13 @@ export const isValidTaskName = (name: string) =>
     Boolean(name) && name === name.trim() && !name.endsWith("\\") && !invalidText.test(name);
 export const isValidTaskPath = (path: string) => path.startsWith("/") && !invalidText.test(path);
 
-function taskArguments(task: Task): string[] {
-    if (!isValidTaskName(task.name))
+export function unitSection(name: string) {
+    if (!isValidTaskName(name))
         throw new Error("Invalid task name");
+    return `[Unit]\nDescription=${name.replace(/%/g, "%%")}\n\n`;
+}
+
+function taskArguments(task: Task): string[] {
     if (!task.recursive || options.some(key => typeof task[key] !== "boolean"))
         throw new Error("Invalid synchronization options");
 
@@ -47,10 +51,7 @@ export function serializeTask(task: Task, created: string): string {
     return `${taskMarker}${taskFormat}
 # Created: ${created}
 
-[Unit]
-Description=${task.name.replace(/%/g, "%%")}
-
-[Service]
+${unitSection(task.name)}[Service]
 Type=oneshot
 ExecStart=:${args.join(" ").replace(/%/g, "%%")}
 `;
@@ -61,6 +62,8 @@ export function reconstructTask({ Description, Type, ExecStartEx }: {
     Type: string;
     ExecStartEx: unknown;
 }): Task {
+    if (!isValidTaskName(Description))
+        throw new Error("Invalid task name");
     if (Type !== "oneshot" || !Array.isArray(ExecStartEx) || ExecStartEx.length !== 1 || !Array.isArray(ExecStartEx[0]))
         throw new Error("Expected a single oneshot command");
 

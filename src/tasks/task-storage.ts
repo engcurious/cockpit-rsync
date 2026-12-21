@@ -200,7 +200,7 @@ export async function unitObject(bus: cockpit.DBusClient, name: string, method: 
 
 export type TaskTimer = Awaited<ReturnType<typeof inspectTimer>>;
 
-export async function inspectTimer(storage: TaskStorage, id: string, activation?: "before" | "after") {
+export async function inspectTimer(storage: TaskStorage, id: string, activation?: "before" | "after", taskName?: string) {
     const file = await loadTimer(storage, id);
     const service = `cockpit-rsync-${id}.service`;
     const name = timerName(service);
@@ -222,6 +222,8 @@ export async function inspectTimer(storage: TaskStorage, id: string, activation?
         return null;
     if (!file || unit.LoadState?.v !== "loaded" || unit.FragmentPath?.v !== `${directory}/${name}`)
         throw taskError("unsupported-task", "Unexpected timer location or load state");
+    if (file.taskName !== null && (unit.Description?.v !== file.taskName || (taskName !== undefined && file.taskName !== taskName)))
+        throw taskError("unsupported-task", "The timer description differs from the managed configuration");
 
     const timer = await unitProperties(bus, object, "Timer");
     // Cleaning removes the persistent stamp, but cannot reset an in-memory trigger.
@@ -300,35 +302,37 @@ export async function timerNeedsReload({ bus, directory }: TaskStorage, name: st
     return true;
 }
 
-export async function createTimer(storage: TaskStorage, id: string, rules: readonly Schedule[], deferReactivation: boolean) {
-    return saveTimer(storage, id, "-", rules, deferReactivation);
+type TimerTask = Pick<SavedTask, "id" | "name">;
+
+export async function createTimer(storage: TaskStorage, task: TimerTask, rules: readonly Schedule[], deferReactivation: boolean) {
+    return saveTimer(storage, task, "-", rules, deferReactivation);
 }
 
-export async function updateTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
+export async function updateTimer(storage: TaskStorage, task: TimerTask, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
     checkTag(tag);
-    return saveTimer(storage, id, tag, rules, deferReactivation);
+    return saveTimer(storage, task, tag, rules, deferReactivation);
 }
 
-export function timerConfiguration(service: string, rules: readonly Schedule[], deferReactivation: boolean) {
+export function timerConfiguration(task: TimerTask, rules: readonly Schedule[], deferReactivation: boolean) {
     let timer;
     try {
-        timer = serializeTimer(service, rules, deferReactivation);
+        timer = serializeTimer(`cockpit-rsync-${task.id}.service`, task.name, rules, deferReactivation);
     } catch (error) {
         throw taskError("invalid-task", errorMessage(error));
     }
     if (!timer)
         throw taskError("invalid-task", "A timer requires at least one schedule");
-    // Generated timers are ASCII. Never publish a file too large to read back.
-    if (timer.content.length > maxReadSize)
+    // Task names can contain multibyte characters. Check the same byte limit as readContents.
+    if (new TextEncoder().encode(timer.content).length > maxReadSize)
         throw taskError("invalid-task", "Timer exceeds the file size limit");
 
     return timer;
 }
 
-async function saveTimer(storage: TaskStorage, id: string, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
+async function saveTimer(storage: TaskStorage, task: TimerTask, tag: cockpit.FileTag, rules: readonly Schedule[], deferReactivation: boolean) {
+    const { id } = task;
     checkId(id);
-    const service = `cockpit-rsync-${id}.service`;
-    const timer = timerConfiguration(service, rules, deferReactivation);
+    const timer = timerConfiguration(task, rules, deferReactivation);
     const current = await loadTimer(storage, id, { tag });
     if (!current && tag !== "-")
         throw taskError("not-found", "Missing timer");
@@ -528,7 +532,7 @@ export async function loadTaskForEdit(id: string, onVerified?: OnVerified) {
     return withTaskStorage(async storage => {
         const service = await readInactive(storage, id, undefined, onVerified);
         try {
-            return { ...service, timer: await inspectTimer(storage, id, "after") };
+            return { ...service, timer: await inspectTimer(storage, id, "after", service.task.name) };
         } catch (error) {
             throw taskError("unsupported-task", errorMessage(error));
         }

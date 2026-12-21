@@ -107,9 +107,10 @@ async function stopTimer(storage: TaskStorage, id: string, current: Timer, verif
         progress.step = "verify-stopped";
     }
     await verifyService();
-    await verifyStopped(storage, id, current);
+    const stopped = await verifyStopped(storage, id, current);
     if (progress.recovery)
         progress.recovery.expected = enabled ? "enabled" : "disabled";
+    return stopped;
 }
 
 async function unloadTimer(storage: TaskStorage, id: string, current: Timer, verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
@@ -140,7 +141,7 @@ async function unloadTimer(storage: TaskStorage, id: string, current: Timer, ver
 }
 
 async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, written: Awaited<ReturnType<typeof createTimer>>,
-    verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
+    verifyService: () => Promise<{ task: SavedTask }>, progress: ScheduleProgress) {
     const { bus, directory } = storage;
     const { id, target } = intent;
     const name = timerName(`cockpit-rsync-${id}.service`);
@@ -178,7 +179,8 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
     let fresh = await verify();
     if (fresh.supportsDeferReactivation && !fresh.deferReactivation) {
         progress.step = "upgrade";
-        written = await updateTimer(storage, id, fresh.tag, fresh.rules, true);
+        const { task } = await verifyService();
+        written = await updateTimer(storage, task, fresh.tag, fresh.rules, true);
         intent.tag = written.tag;
         await reload();
         fresh = await verify();
@@ -243,7 +245,7 @@ async function applySchedule(storage: TaskStorage, task: SavedTask, change: Sche
         const service = `cockpit-rsync-${id}.service`;
         const name = timerName(service);
         const defer = storage.supportsDeferReactivation === true;
-        const config = change.kind === "remove" ? null : timerConfiguration(service, change.rules, defer);
+        const config = change.kind === "remove" ? null : timerConfiguration(task, change.rules, defer);
         const rules = config ? parseTimer(service, config).rules : [];
         let { serviceTag, verifyService } = await verifyScheduleTask(storage, task, config !== null && !edit?.content, edit?.tag);
 
@@ -260,7 +262,8 @@ async function applySchedule(storage: TaskStorage, task: SavedTask, change: Sche
             }
         }
 
-        const current = await inspectTimer(storage, id, change.kind === "create" ? "before" : "after");
+        // A verified retry may follow a service rename whose timer write failed.
+        const current = await inspectTimer(storage, id, change.kind === "create" ? "before" : "after", recovery ? undefined : task.name);
         let target: ScheduleState = "active";
         let unchanged = false;
         if (!current) {
@@ -293,15 +296,15 @@ async function applySchedule(storage: TaskStorage, task: SavedTask, change: Sche
             if (config) {
                 const state = !enabled ? "disabled" : active ? "active" : "enabled";
                 target = recovery?.target ?? state;
-                unchanged = timerConfiguration(service, current.rules, defer).content === config.content;
+                unchanged = timerConfiguration(task, current.rules, defer).content === config.content;
                 if (active && (recovery || unchanged))
                     checkActive(current);
-                if (unchanged && state === target && !edit?.content)
+                if (unchanged && state === target && !edit?.content && current.taskName === task.name)
                     return current;
                 progress.recovery = { id, tag: current.tag, serviceTag, rules, target, expected: state };
             }
 
-            await stopTimer(storage, id, current, verifyService, progress);
+            let stopped = await stopTimer(storage, id, current, verifyService, progress);
             if (edit?.content) {
                 // Publish only while the original timer is stopped. Verify both units
                 // again after Reload before touching history or resuming the timer.
@@ -309,16 +312,27 @@ async function applySchedule(storage: TaskStorage, task: SavedTask, change: Sche
                 progress.service = await writeService(storage, id, serviceTag, edit.content);
                 if ("error" in progress.service)
                     throw taskError("unsupported-task", progress.service.error);
-                ({ serviceTag, verifyService } = await verifyScheduleTask(storage, progress.service.task, false, progress.service.tag));
+                task = progress.service.task;
+                ({ serviceTag, verifyService } = await verifyScheduleTask(storage, task, false, progress.service.tag));
                 if (progress.recovery)
                     progress.recovery.serviceTag = serviceTag;
+                stopped = await verifyStopped(storage, id, current);
             }
-            if (unchanged && progress.recovery && target === "active" && enabled)
-                return await finishSchedule(storage, progress.recovery, current, verifyService, progress);
-            if (edit?.content) {
-                const stopped = await verifyStopped(storage, id, current);
-                if (unchanged)
-                    return stopped;
+            // A description-only change keeps the enablement link and persistent trigger history.
+            if (unchanged && progress.recovery && (enabled || target === "disabled")) {
+                if (current.taskName !== task.name) {
+                    progress.step = "description";
+                    progress.published = null;
+                    const written = await updateTimer(storage, task, current.tag, current.rules, current.deferReactivation);
+                    progress.published = true;
+                    progress.recovery.tag = written.tag;
+                    await bus.call(root, manager, "Reload", []);
+                    await verifyService();
+                    stopped = await verifyStopped(storage, id, { ...current, ...written });
+                }
+                if (target === "active")
+                    return await finishSchedule(storage, progress.recovery, stopped, verifyService, progress);
+                return stopped;
             }
             await unloadTimer(storage, id, current, verifyService, progress);
 
@@ -345,8 +359,8 @@ async function applySchedule(storage: TaskStorage, task: SavedTask, change: Sche
         } else {
             progress.published = null;
             written = current
-                ? await updateTimer(storage, id, current.tag, rules, current.supportsDeferReactivation)
-                : await createTimer(storage, id, rules, defer);
+                ? await updateTimer(storage, task, current.tag, rules, current.supportsDeferReactivation)
+                : await createTimer(storage, task, rules, defer);
             progress.published = true;
         }
         progress.recovery = { id, tag: written.tag, serviceTag, rules, target, expected: "disabled" };

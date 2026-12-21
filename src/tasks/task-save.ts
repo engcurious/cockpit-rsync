@@ -87,7 +87,7 @@ async function partialSave(storage: TaskStorage, task: Task, service: Service, p
 export async function saveTaskForm(task: Task, rules: readonly Schedule[], original?: Retry): Promise<SaveTaskResult | PartialSave> {
     const id = original?.task.id ?? crypto.randomUUID();
     if (rules.length)
-        timerConfiguration(`cockpit-rsync-${id}.service`, rules, true);
+        timerConfiguration({ id, name: task.name }, rules, true);
     if (original)
         checkTag(original.tag);
 

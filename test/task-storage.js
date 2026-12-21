@@ -96,7 +96,7 @@ function call(path, iface, method, [arg]) {
     if (method === "ListUnitFilesByPatterns") return [Array.from(files.keys(), p => [p, "static"])];
     if (method === "LoadUnit") return [arg];
     if (method !== "GetAll") throw new Error(method);
-    const args = ["/usr/bin/rsync", "--recursive", ...(loaded === task ? ["--times", "--links"] : ["--perms"]),
+    const args = ["/usr/bin/rsync", "--recursive", ...(loaded.times ? ["--times", "--links"] : ["--perms"]),
         "--", ...loaded.sources, loaded.destination];
     return [arg.endsWith(".Unit")
         ? {
@@ -199,7 +199,7 @@ QUnit.module("task storage", hooks => {
         const service = "cockpit-rsync-5d9ad1ff-e5e5-48f6-8da8-162825f30596.service";
         const times = ["00:00", "00:45", "02:30", "12:00", "21:30"];
         const rules = times.map(time => ({ frequency: "daily", time }));
-        const original = serializeTimer(service, rules, true);
+        const original = serializeTimer(service, task.name, rules, true);
         const language = cockpit.language;
         try {
             cockpit.language = "en_US";
@@ -207,7 +207,7 @@ QUnit.module("task storage", hooks => {
             cockpit.language = "de_DE";
             assert.deepEqual(rules.map(rule => storage.displayScheduleTime(rule.time)), times);
             assert.strictEqual(storage.describeSchedule({ frequency: "daily", time: "25:00" }), undefined);
-            assert.deepEqual(serializeTimer(service, rules, true), original);
+            assert.deepEqual(serializeTimer(service, task.name, rules, true), original);
         } finally {
             cockpit.language = language;
         }
@@ -470,10 +470,11 @@ QUnit.module("task storage", hooks => {
         const daily = { frequency: "daily", time: "02:00" };
         const weekly = { frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" };
         const open = cockpit.file;
-        let units, id, path, service;
+        let units, id, path, service, savedTask;
 
         hooks.beforeEach(async () => {
-            ({ id } = await storage.createTask(task));
+            savedTask = await storage.createTask(task);
+            id = savedTask.id;
             service = `${dir}/cockpit-rsync-${id}.service`;
             path = service.replace(/\.service$/, ".timer");
             units = await storage.taskStorage(cockpit.dbus());
@@ -489,14 +490,14 @@ QUnit.module("task storage", hooks => {
             assert.strictEqual(await storage.loadTimer(units, id), null);
             assert.deepEqual((await storage.loadTask(id)).task, { ...task, id, created });
             const rules = [daily, weekly];
-            const saved = await storage.createTimer(units, id, rules, true);
-            assert.deepEqual(saved, { rules, deferReactivation: true, tag: tags.get(path) });
+            const saved = await storage.createTimer(units, savedTask, rules, true);
+            assert.deepEqual(saved, { taskName: task.name, rules, deferReactivation: true, tag: tags.get(path) });
             assert.true(files.get(path).includes("DeferReactivation=true"));
             assert.deepEqual(await storage.loadTimer(units, id), saved);
-            const updated = await storage.updateTimer(units, id, saved.tag, [weekly], false);
+            const updated = await storage.updateTimer(units, savedTask, saved.tag, [weekly], false);
             assert.notStrictEqual(updated.tag, saved.tag);
             assert.false(files.get(path).includes("DeferReactivation"));
-            assert.deepEqual(updated, { rules: [weekly], deferReactivation: false, tag: tags.get(path) });
+            assert.deepEqual(updated, { taskName: task.name, rules: [weekly], deferReactivation: false, tag: tags.get(path) });
             assert.deepEqual(await storage.loadTimer(units, id), updated);
             await storage.removeTimer(units, id, updated.tag);
             assert.false(files.has(path));
@@ -508,25 +509,26 @@ QUnit.module("task storage", hooks => {
             const invalid = hasProblem("invalid-task");
             for (const name of [id + ".timer", "../" + id, service]) {
                 await assert.rejects(storage.loadTimer(units, name), invalid);
-                await assert.rejects(storage.createTimer(units, name, [daily], true), invalid);
+                await assert.rejects(storage.createTimer(units, { ...savedTask, id: name }, [daily], true), invalid);
             }
             for (const rules of [[], [daily, daily], [{ ...daily, time: "24:00" }]])
-                await assert.rejects(storage.createTimer(units, id, rules, true), invalid);
-            await assert.rejects(storage.updateTimer(units, id, "-", [daily], false), invalid);
+                await assert.rejects(storage.createTimer(units, savedTask, rules, true), invalid);
+            await assert.rejects(storage.createTimer(units, { id, name: "旅".repeat(350000) }, [daily], true), invalid);
+            await assert.rejects(storage.updateTimer(units, savedTask, "-", [daily], false), invalid);
             await assert.rejects(storage.removeTimer(units, id, "-"), invalid);
-            await assert.rejects(storage.updateTimer(units, id, "old", [daily], false), hasProblem("not-found"));
+            await assert.rejects(storage.updateTimer(units, savedTask, "old", [daily], false), hasProblem("not-found"));
             assert.false(files.has(path));
         });
 
         QUnit.test("unmanaged content and unsafe files cannot be loaded, replaced or removed", async assert => {
-            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const { tag } = await storage.createTimer(units, savedTask, [daily], false);
             const original = files.get(path);
             async function refused(expected) {
                 const before = files.get(path);
                 await assert.rejects(storage.loadTimer(units, id), expected);
-                await assert.rejects(storage.updateTimer(units, id, tag, [weekly], true), expected);
+                await assert.rejects(storage.updateTimer(units, savedTask, tag, [weekly], true), expected);
                 await assert.rejects(storage.removeTimer(units, id, tag), expected);
-                await assert.rejects(storage.createTimer(units, id, [weekly], true));
+                await assert.rejects(storage.createTimer(units, savedTask, [weekly], true));
                 assert.strictEqual(files.get(path), before);
                 assert.strictEqual(tags.get(path), tag);
             }
@@ -545,23 +547,23 @@ QUnit.module("task storage", hooks => {
         });
 
         QUnit.test("creation conflicts and stale edits preserve the current timer", async assert => {
-            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const { tag } = await storage.createTimer(units, savedTask, [daily], false);
             const conflict = hasProblem("change-conflict");
-            await assert.rejects(storage.createTimer(units, id, [weekly], true), conflict);
-            const updated = await storage.updateTimer(units, id, tag, [weekly], true);
-            await assert.rejects(storage.updateTimer(units, id, tag, [daily], false), conflict);
+            await assert.rejects(storage.createTimer(units, savedTask, [weekly], true), conflict);
+            const updated = await storage.updateTimer(units, savedTask, tag, [weekly], true);
+            await assert.rejects(storage.updateTimer(units, savedTask, tag, [daily], false), conflict);
             await assert.rejects(storage.removeTimer(units, id, tag), conflict);
-            await assert.rejects(storage.updateTimer(units, id, updated.tag, [], false), hasProblem("invalid-task"));
+            await assert.rejects(storage.updateTimer(units, savedTask, updated.tag, [], false), hasProblem("invalid-task"));
             assert.deepEqual(await storage.loadTimer(units, id), updated);
         });
 
         QUnit.test("a changed or missing read tag cannot authenticate a timer", async assert => {
-            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const { tag } = await storage.createTimer(units, savedTask, [daily], false);
             metadata.set(path, { tag });
             tags.set(path, "changed-during-read");
             const conflict = hasProblem("change-conflict");
             await assert.rejects(storage.loadTimer(units, id), conflict);
-            await assert.rejects(storage.updateTimer(units, id, tag, [weekly], true), conflict);
+            await assert.rejects(storage.updateTimer(units, savedTask, tag, [weekly], true), conflict);
             await assert.rejects(storage.removeTimer(units, id, tag), conflict);
             assert.strictEqual(tags.get(path), "changed-during-read");
             metadata.clear();
@@ -570,7 +572,7 @@ QUnit.module("task storage", hooks => {
         });
 
         QUnit.test("conditional replace protects creation, editing and deletion after lookup", async assert => {
-            const { tag } = await storage.createTimer(units, id, [daily], false);
+            const { tag } = await storage.createTimer(units, savedTask, [daily], false);
             const original = files.get(path);
             cockpit.file = name => ({
                 ...open(name),
@@ -581,7 +583,7 @@ QUnit.module("task storage", hooks => {
                 },
             });
             const conflict = hasProblem("change-conflict");
-            await assert.rejects(storage.updateTimer(units, id, tag, [weekly], true), conflict);
+            await assert.rejects(storage.updateTimer(units, savedTask, tag, [weekly], true), conflict);
             assert.strictEqual(files.get(path), "external");
             files.set(path, original);
             tags.set(path, tag);
@@ -589,14 +591,14 @@ QUnit.module("task storage", hooks => {
             assert.strictEqual(files.get(path), "external");
             files.delete(path);
             tags.delete(path);
-            await assert.rejects(storage.createTimer(units, id, [weekly], true), conflict);
+            await assert.rejects(storage.createTimer(units, savedTask, [weekly], true), conflict);
             assert.strictEqual(files.get(path), "external");
         });
 
         QUnit.test("permission failures propagate and failed verification never retries", async assert => {
             const denied = () => { throw Object.assign(new Error("Denied"), { problem: "access-denied" }) };
             cockpit.file = name => ({ ...open(name), replace: denied });
-            await assert.rejects(storage.createTimer(units, id, [daily], false), hasProblem("access-denied"));
+            await assert.rejects(storage.createTimer(units, savedTask, [daily], false), hasProblem("access-denied"));
             assert.false(files.has(path));
             let writes = 0;
             cockpit.file = name => ({
@@ -606,7 +608,7 @@ QUnit.module("task storage", hooks => {
                     return open(name).replace(content.replace("02:00", "03:00"), tag);
                 },
             });
-            await assert.rejects(storage.createTimer(units, id, [daily], false), hasProblem("timer-unverified"));
+            await assert.rejects(storage.createTimer(units, savedTask, [daily], false), hasProblem("timer-unverified"));
             assert.strictEqual(writes, 1);
             assert.true(files.get(path).includes("03:00"));
             cockpit.file = name => ({ ...open(name), read: denied });
@@ -634,7 +636,7 @@ QUnit.module("task storage", hooks => {
         const inspect = () => storage.inspectTimer(units, id);
 
         function fixture(rules = [daily], defer = false) {
-            files.set(path, serializeTimer(service, rules, defer).content);
+            files.set(path, serializeTimer(service, task.name, rules, defer).content);
             tags.set(path, "original");
         }
 
@@ -643,6 +645,7 @@ QUnit.module("task storage", hooks => {
             fixture();
             unit = {
                 Id: name,
+                Description: task.name,
                 LoadState: "loaded",
                 FragmentPath: path,
                 DropInPaths: [],
@@ -834,6 +837,7 @@ QUnit.module("task storage", hooks => {
 
         QUnit.test("runtime state and optional timestamps are separate from configuration", async assert => {
             assert.deepEqual(await inspect(), {
+                taskName: task.name,
                 rules: [daily],
                 tag: "original",
                 deferReactivation: false,
@@ -874,6 +878,7 @@ QUnit.module("task storage", hooks => {
             for (const [values, changes] of [
                 [unit, {
                     Id: service,
+                    Description: "Different name",
                     FragmentPath: "/other/" + name,
                     DropInPaths: ["override.conf"],
                     NeedDaemonReload: true,
@@ -972,7 +977,7 @@ QUnit.module("task storage", hooks => {
         const replace = (tag, schedules = replacement) => storage.replaceSchedule(units, saved, tag, schedules);
         const remove = tag => storage.removeSchedule(units, saved, tag);
         function existing(enabled = true, active = enabled) {
-            files.set(path, serializeTimer(service, rules, state.supported).content);
+            files.set(path, serializeTimer(service, task.name, rules, state.supported).content);
             tags.set(path, "original");
             setEnabled(enabled);
             state.active = active;
@@ -1052,6 +1057,7 @@ QUnit.module("task storage", hooks => {
                     const props = args[0] === systemd + ".Unit"
                         ? {
                             Id: name,
+                            Description: content?.match(/^Description=(.*)$/m)?.[1].replace(/%%/g, "%") ?? name,
                             FragmentPath: found ? path : "",
                             LoadState: found ? "loaded" : "not-found",
                             DropInPaths: [],
@@ -1455,6 +1461,8 @@ QUnit.module("task storage", hooks => {
             ];
             const edit = () => storage.loadTaskForEdit(saved.id);
             const save = (...args) => storage.saveTaskForm(...args);
+            const renamed = { ...task, name: "New 100% %h 旅行" };
+            const settingsOnly = { ...edited, name: task.name };
             let unit;
             hooks.beforeEach(assert => {
                 unit = dir + "/" + service;
@@ -1474,8 +1482,8 @@ QUnit.module("task storage", hooks => {
                 });
                 const call = units.bus.call;
                 units.bus.call = (...args) => {
-                    if (args[2] === "Reload" && files.get(unit) === serializeTask(edited, created))
-                        loaded = edited;
+                    if (args[2] === "Reload")
+                        loaded = [edited, renamed, settingsOnly].find(value => files.get(unit) === serializeTask(value, created)) ?? loaded;
                     return call(...args);
                 };
             });
@@ -1586,6 +1594,7 @@ QUnit.module("task storage", hooks => {
                 assert.strictEqual(operations[0], "service");
                 assert.strictEqual(operations.at(-1), "StartUnit");
                 const original = await edit();
+                assert.true(files.get(path).includes("[Unit]\nDescription=Photos 100%%\n\n[Timer]"));
                 assert.deepEqual(original.timer.rules, multiple);
                 assert.strictEqual(original.tag, tags.get(unit));
                 assert.strictEqual(original.timer.tag, tags.get(path));
@@ -1610,7 +1619,7 @@ QUnit.module("task storage", hooks => {
             QUnit.test("service-only edit preserves active timer, file and trigger history", async assert => {
                 const tag = existing();
                 state.keepHistory = true;
-                await save(edited, [{ frequency: "daily", time: "2:00" }], await edit());
+                await save(settingsOnly, [{ frequency: "daily", time: "2:00" }], await edit());
                 assert.deepEqual(operations, ["Subscribe", "StopUnit", "service", "Reload", "StartUnit"]);
                 assert.strictEqual(tags.get(path), tag);
                 assert.strictEqual(state.last, 12345);
@@ -1618,11 +1627,56 @@ QUnit.module("task storage", hooks => {
                 assert.true(state.active);
             });
 
+            QUnit.test("rename updates both descriptions without changing the schedule or trigger history", async assert => {
+                existing();
+                state.keepHistory = true;
+                const before = files.get(path);
+                assert.deepEqual(await save(renamed, rules, await edit()), { ...saved, ...renamed });
+                assert.strictEqual(files.get(unit), serializeTask(renamed, created));
+                assert.strictEqual(files.get(path), before.replace("Photos 100%%", "New 100%% %%h 旅行"));
+                const updated = await edit();
+                assert.strictEqual(updated.timer.taskName, renamed.name);
+                await storage.verifyStart(units.bus, updated.task);
+                assert.deepEqual(operations, ["Subscribe", "StopUnit", "service", "Reload", "Reload", "StartUnit"]);
+                assert.strictEqual(state.last, 12345);
+                assert.true(state.stamp && state.enabled && state.active);
+            });
+
+            QUnit.test("legacy timers gain a description only on explicit save", async assert => {
+                const tag = existing();
+                state.keepHistory = true;
+                const legacy = "# Managed by cockpit-rsync. Format: 1\n\n[Timer]\nOnCalendar=*-*-* 02:00:00\n" +
+                    "Persistent=true\n\n[Install]\nWantedBy=timers.target\n";
+                files.set(path, legacy);
+                const original = await edit();
+                assert.deepEqual(original.timer.rules, rules);
+                assert.strictEqual(files.get(path), legacy);
+                assert.strictEqual(tags.get(path), tag);
+                assert.deepEqual(operations, []);
+                assert.deepEqual(await save(task, rules, original), saved);
+                assert.strictEqual(files.get(path), legacy.replace("[Timer]", "[Unit]\nDescription=Photos 100%%\n\n[Timer]"));
+                assert.strictEqual(tags.get(unit), original.tag);
+                assert.strictEqual(state.last, 12345);
+                assert.true(state.stamp && state.enabled && state.active);
+                operations.length = 0;
+                assert.deepEqual(await save(task, rules, await edit()), saved);
+                assert.deepEqual(operations, []);
+            });
+
+            QUnit.test("a different timer description cannot be overwritten", async assert => {
+                const tag = existing();
+                files.set(path, files.get(path).replace("Photos", "Other"));
+                await assert.rejects(edit(), hasProblem("unsupported-task"));
+                await assert.rejects(replace(tag), hasProblem("unsupported-task"));
+                assert.deepEqual(operations, []);
+            });
+
             for (const enabled of [false, true]) {
-                QUnit.test("inactive service-only and schedule edits preserve enablement " + enabled, async assert => {
+                QUnit.test("inactive rename and schedule edits preserve enablement " + enabled, async assert => {
                     existing(enabled, false);
                     await save(edited, rules, await edit());
-                    assert.deepEqual(operations, ["service", "Reload"]);
+                    assert.strictEqual((await edit()).timer.taskName, edited.name);
+                    assert.deepEqual(operations, ["service", "Reload", "Reload"]);
                     await save(edited, replacement, await edit());
                     assert.false(operations.includes("StartUnit"));
                     assert.false(state.active);
@@ -1801,7 +1855,27 @@ QUnit.module("task storage", hooks => {
                 assert.strictEqual(tags.get(path), "external");
             });
 
-            QUnit.test("a service-only retry preserves history after a failed timer restart", async assert => {
+            QUnit.test("retry completes a rename after a denied timer write without rewriting the service", async assert => {
+                const tag = existing();
+                state.keepHistory = true;
+                const file = cockpit.file;
+                cockpit.file = name => name !== path
+                    ? file(name)
+                    : {
+                        ...file(name),
+                        replace() { throw Object.assign(new Error("Denied"), { problem: "access-denied" }) },
+                    };
+                const partial = await save(renamed, rules, await edit());
+                cockpit.file = file;
+                assert.strictEqual(partial.retry.recovery.tag, tag);
+                assert.false(state.active);
+                assert.deepEqual(await save(renamed, rules, partial.retry), { ...saved, ...renamed });
+                assert.strictEqual((await edit()).timer.taskName, renamed.name);
+                assert.strictEqual(operations.filter(op => op === "service").length, 1);
+                assert.true(state.stamp && state.enabled && state.active);
+            });
+
+            QUnit.test("a rename retry preserves history after a failed timer restart", async assert => {
                 existing();
                 state.keepHistory = true;
                 state.fail = "StartUnit";
@@ -1840,7 +1914,7 @@ QUnit.module("task storage", hooks => {
                 ]);
                 assert.strictEqual(result.unitFileState, "enabled");
                 assert.strictEqual(result.deferReactivation, supported);
-                assert.strictEqual(files.get(path), serializeTimer(service, rules, supported).content);
+                assert.strictEqual(files.get(path), serializeTimer(service, task.name, rules, supported).content);
                 assert.deepEqual(operations, ["Reload", ...(supported ? ["Reload"] : []), "CleanUnit",
                     "Subscribe", "EnableUnitFiles", "Reload", "StartUnit"]);
                 await assert.rejects(activate());
@@ -1882,7 +1956,7 @@ QUnit.module("task storage", hooks => {
             assert.false(files.has(path));
             state.external = false;
             state.loaded = false; // The next scenario starts with a different unit on disk.
-            files.set(path, serializeTimer(service, rules, false).content);
+            files.set(path, serializeTimer(service, task.name, rules, false).content);
             tags.set(path, "existing");
             await assert.rejects(activate(), hasProblem("change-conflict"));
             assert.strictEqual(tags.get(path), "existing");
@@ -2401,7 +2475,7 @@ QUnit.module("task storage", hooks => {
         QUnit.test("fresh inspection compares the loaded calendar independently of file contents", async assert => {
             const tag = existing();
             await storage.inspectTimer(units, saved.id);
-            const edited = serializeTimer(service, replacement, true).content;
+            const edited = serializeTimer(service, task.name, replacement, true).content;
             const newTag = open(path).replace(edited, tag);
             assert.notStrictEqual(state.content, edited);
             await assert.rejects(reconnect(), hasProblem("unsupported-task"));
@@ -2523,7 +2597,7 @@ QUnit.module("task storage", hooks => {
 
         function editDuring(method) {
             const tag = existing();
-            const external = serializeTimer(service, replacement, true).content;
+            const external = serializeTimer(service, task.name, replacement, true).content;
             afterCall(method, () => open(path).replace(external, tag));
             return { tag, external };
         }

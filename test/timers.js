@@ -22,13 +22,14 @@ QUnit.module("task timers", {
 
 const stem = "cockpit-rsync-5d9ad1ff-e5e5-48f6-8da8-162825f30596";
 const service = stem + ".service";
+const taskName = "Daily 100% %h 旅行";
 const daily = { frequency: "daily", time: "02:00" };
 const weekly = { frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" };
 
 QUnit.test("manual tasks have no timer, but empty or corrupt files are errors", assert => {
-    assert.strictEqual(serializeTimer(service, [], true), null);
-    assert.strictEqual(serializeTimer(service, [], false), null);
-    const file = serializeTimer(service, [daily], true);
+    assert.strictEqual(serializeTimer(service, taskName, [], true), null);
+    assert.strictEqual(serializeTimer(service, taskName, [], false), null);
+    const file = serializeTimer(service, taskName, [daily], true);
     for (const content of ["", null, file.content.replace(/^OnCalendar=.*\n/m, "")])
         assert.throws(() => parseTimer(service, { ...file, content }));
 });
@@ -43,6 +44,9 @@ QUnit.test("mixed rules retain order, use local time and round-trip both compati
     ];
     const expected = `# Managed by cockpit-rsync. Format: 1
 
+[Unit]
+Description=Daily 100%% %%h 旅行
+
 [Timer]
 OnCalendar=*-*-* *:15:00
 OnCalendar=*-*-* 02:00:00
@@ -56,23 +60,23 @@ DeferReactivation=true
 WantedBy=timers.target
 `;
     for (const deferReactivation of [true, false]) {
-        const file = serializeTimer(service, rules, deferReactivation);
+        const file = serializeTimer(service, taskName, rules, deferReactivation);
         assert.strictEqual(file.name, stem + ".timer");
         assert.strictEqual(file.content, deferReactivation ? expected : expected.replace("DeferReactivation=true\n", ""));
         const parsed = parseTimer(service, file);
-        assert.deepEqual(parsed, { rules, deferReactivation });
-        assert.deepEqual(serializeTimer(service, parsed.rules, parsed.deferReactivation), file);
+        assert.deepEqual(parsed, { taskName, rules, deferReactivation });
+        assert.deepEqual(serializeTimer(service, taskName, parsed.rules, parsed.deferReactivation), file);
     }
 });
 
 QUnit.test("normalize active fields without changing weekday input or storing UI state", assert => {
     const weekdays = Object.freeze(["Sun", "Tue", "Mon"]);
     const rule = { ...weekly, id: 42, weekdays, time: "7:05", minute: "", day: "" };
-    const file = serializeTimer(service, [rule], true);
+    const file = serializeTimer(service, taskName, [rule], true);
     assert.true(file.content.includes("OnCalendar=Mon,Tue,Sun *-*-* 07:05:00\n"));
     const normalized = { ...weekly, weekdays: ["Mon", "Tue", "Sun"], time: "07:05" };
     assert.deepEqual(parseTimer(service, file).rules, [normalized]);
-    assert.deepEqual(file, serializeTimer(service, [normalized], true));
+    assert.deepEqual(file, serializeTimer(service, taskName, [normalized], true));
 });
 
 QUnit.test("boundary values, short months and overlapping schedules are allowed", assert => {
@@ -83,7 +87,7 @@ QUnit.test("boundary values, short months and overlapping schedules are allowed"
         { ...weekly, weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], time: "00:00" },
         ...[1, 29, 30, 31].map(day => ({ frequency: "monthly", day, time: "23:59" })),
     ];
-    const file = serializeTimer(service, rules, false);
+    const file = serializeTimer(service, taskName, rules, false);
     assert.true(file.content.includes("OnCalendar=*-*-* *:00:00\n"));
     assert.true(file.content.includes("OnCalendar=*-*-* *:59:00\n"));
     assert.deepEqual(parseTimer(service, file).rules, rules);
@@ -100,9 +104,9 @@ QUnit.test("reject malformed schedules and arbitrary calendar input", assert => 
                 .map(weekdays => ({ ...weekly, weekdays })),
     ];
     for (const rule of invalid)
-        assert.throws(() => serializeTimer(service, [daily, rule], true), JSON.stringify(rule));
-    assert.throws(() => serializeTimer(service, null, true));
-    assert.throws(() => serializeTimer(service, [daily], "false"));
+        assert.throws(() => serializeTimer(service, taskName, [daily, rule], true), JSON.stringify(rule));
+    assert.throws(() => serializeTimer(service, taskName, null, true));
+    assert.throws(() => serializeTimer(service, taskName, [daily], "false"));
 });
 
 QUnit.test("form validation uses the same normalized schedules as timer publication", assert => {
@@ -121,23 +125,30 @@ QUnit.test("reject duplicate rules after normalization", assert => {
         [{ frequency: "hourly", minute: 0 }, { frequency: "hourly", minute: 0 }],
         [{ frequency: "monthly", day: 6, time: "04:00" }, { frequency: "monthly", day: 6, time: "4:00" }],
     ])
-        assert.throws(() => serializeTimer(service, pair, false), /Duplicate schedule/);
+        assert.throws(() => serializeTimer(service, taskName, pair, false), /Duplicate schedule/);
 });
 
 QUnit.test("verify same-stem association and reject unexpected service names", assert => {
-    const file = serializeTimer(service, [daily], true);
+    const file = serializeTimer(service, taskName, [daily], true);
     for (const name of [file.name.replace("5d9a", "abcd"), service, "/tmp/" + file.name, "other.timer"])
         assert.throws(() => parseTimer(service, { ...file, name }));
     for (const name of [file.name, "other.service", "cockpit-rsync-bad.service", "../" + service])
-        assert.throws(() => serializeTimer(name, [daily], true));
+        assert.throws(() => serializeTimer(name, taskName, [daily], true));
 });
 
 QUnit.test("reject modified files, unknown directives and noncanonical expressions", assert => {
-    const file = serializeTimer(service, [weekly], true);
+    const file = serializeTimer(service, taskName, [weekly], true);
+    for (const invalid of ["", " name", "name ", "name\\", "name\nAfter=x.service"])
+        assert.throws(() => serializeTimer(service, invalid, [weekly], true), /Invalid task name/);
     const line = "OnCalendar=Mon,Tue *-*-* 21:00:00";
     const invalid = [
         file.content.replace("Managed", "Modified"),
         file.content.replace("Format: 1", "Format: 2"),
+        file.content.replace("[Unit]\n", ""),
+        file.content.replace("%%h", "%h"),
+        file.content.replace(/^Description=.*$/m, "Description="),
+        file.content.replace("[Unit]", "[Unit]\nDescription=Extra"),
+        file.content.replace("[Unit]", "[Unit]\nAfter=other.service"),
         file.content.replace("[Timer]", "[Service]"),
         file.content.replace("Persistent=true", "Persistent=false"),
         file.content.replace("DeferReactivation=true", "DeferReactivation=false"),

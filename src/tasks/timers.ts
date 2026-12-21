@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-import { serviceFilename, taskMarker } from "./tasks.js";
+import { serviceFilename, taskMarker, unitSection } from "./tasks.js";
 
 export type Schedule =
     | { frequency: "hourly"; minute: number | "" }
@@ -108,26 +108,28 @@ export function scheduleIssue(rules: readonly Schedule[]) {
     }
 }
 
-export function serializeTimer(service: string, rules: readonly Schedule[], deferReactivation: boolean): TimerFile | null {
+export function serializeTimer(service: string, taskName: string, rules: readonly Schedule[], deferReactivation: boolean): TimerFile | null {
     const name = timerName(service);
     if (!Array.isArray(rules) || typeof deferReactivation !== "boolean")
         throw new Error("Invalid timer configuration");
     if (!rules.length)
         return null;
+    return { name, content: timerContent(unitSection(taskName), rules, deferReactivation) };
+}
 
+function timerContent(unit: string, rules: readonly Schedule[], deferReactivation: boolean) {
     const expressions = scheduleExpressions(rules);
     if (!expressions)
         throw new Error("Duplicate schedule");
-    const content = `${taskMarker}${timerFormat}
+    return `${taskMarker}${timerFormat}
 
-[Timer]
+${unit}[Timer]
 ${Array.from(expressions, expression => "OnCalendar=" + expression).join("\n")}
 Persistent=true
 ${deferReactivation ? "DeferReactivation=true\n" : ""}
 [Install]
 WantedBy=timers.target
 `;
-    return { name, content };
 }
 
 function parseCalendar(line: string): Schedule {
@@ -154,11 +156,15 @@ export function parseTimer(service: string, { name, content }: TimerFile) {
     const lines = content.split("\n");
     if (lines[0] !== taskMarker + timerFormat)
         throw new Error("Invalid timer marker or unsupported format");
+    // Early Format 1 timers omitted the entire [Unit] section.
+    const description = lines.find(line => line.startsWith("Description="));
+    const taskName = description === undefined ? null : description.slice("Description=".length).replace(/%%/g, "%");
+    const unit = taskName === null ? "" : unitSection(taskName);
     const rules = lines.filter(line => line.startsWith("OnCalendar=")).map(parseCalendar);
     const deferReactivation = lines.includes("DeferReactivation=true");
 
     // Regeneration validates values and catches every unrecognized or reordered directive.
-    if (serializeTimer(service, rules, deferReactivation)?.content !== content)
+    if (!rules.length || timerContent(unit, rules, deferReactivation) !== content)
         throw new Error("Timer differs from the generated configuration");
-    return { rules, deferReactivation };
+    return { taskName, rules, deferReactivation };
 }
