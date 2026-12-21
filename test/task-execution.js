@@ -338,8 +338,11 @@ QUnit.test("subscription failure, disconnection and cleanup", async assert => {
 QUnit.module("schedule monitoring", () => {
     const timerPath = id => path(id).replace(/service$/, "timer");
     const waiting = {
-        activeState: "active", subState: "waiting", unitFileState: "enabled",
-        rules: [{ frequency: "daily", time: "02:00" }], nextElapseUSecRealtime: 1800000000000000,
+        activeState: "active",
+        subState: "waiting",
+        unitFileState: "enabled",
+        rules: [{ frequency: "daily", time: "02:00" }],
+        nextElapseUSecRealtime: 1800000000000000,
     };
 
     async function watch(inspect) {
@@ -354,7 +357,10 @@ QUnit.module("schedule monitoring", () => {
         });
         const signal = (member, ...args) => result.signals.get(member)("", "", "", args);
         return {
-            ...result, reads, timers, signal,
+            ...result,
+            reads,
+            timers,
+            signal,
             timerChange: (id, iface, fields, invalid = []) =>
                 result.signals.get("PropertiesChanged")(timerPath(id), "", "", [systemd + "." + iface, fields, invalid]),
         };

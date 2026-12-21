@@ -82,8 +82,13 @@ export async function fsinfo(path, attrs, options) {
         throw metadata.get(path);
     if (!files.has(path))
         throw Object.assign(new Error("Missing file"), { problem: "not-found" });
-    return { type: path === dir ? "dir" : "reg", uid: path === policy ? 0 : 1001, mode: path === dir ? 0o755 : mode,
-        tag: tags.get(path), ...metadata.get(path) };
+    return {
+        type: path === dir ? "dir" : "reg",
+        uid: path === policy ? 0 : 1001,
+        mode: path === dir ? 0o755 : mode,
+        tag: tags.get(path),
+        ...metadata.get(path)
+    };
 }
 
 function call(path, iface, method, [arg]) {
@@ -123,9 +128,13 @@ QUnit.module("task storage", hooks => {
             },
         });
         try {
-            storage = { ...await import("../src/tasks/task-storage.ts"), ...await import("../src/tasks/timer-lifecycle.ts"),
-                ...await import("../src/tasks/task-save.ts"), ...await import("../src/tasks/schedule-format.ts"),
-                ...await import("../src/tasks/task-time.ts") };
+            storage = {
+                ...await import("../src/tasks/task-storage.ts"),
+                ...await import("../src/tasks/timer-lifecycle.ts"),
+                ...await import("../src/tasks/task-save.ts"),
+                ...await import("../src/tasks/schedule-format.ts"),
+                ...await import("../src/tasks/task-time.ts")
+            };
             ({ serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();
@@ -468,7 +477,7 @@ QUnit.module("task storage", hooks => {
             service = `${dir}/cockpit-rsync-${id}.service`;
             path = service.replace(/\.service$/, ".timer");
             units = await storage.taskStorage(cockpit.dbus());
-            units.bus.call = () => { throw new Error("Unexpected systemd call"); };
+            units.bus.call = () => { throw new Error("Unexpected systemd call") };
         });
 
         hooks.afterEach(assert => {
@@ -585,7 +594,7 @@ QUnit.module("task storage", hooks => {
         });
 
         QUnit.test("permission failures propagate and failed verification never retries", async assert => {
-            const denied = () => { throw Object.assign(new Error("Denied"), { problem: "access-denied" }); };
+            const denied = () => { throw Object.assign(new Error("Denied"), { problem: "access-denied" }) };
             cockpit.file = name => ({ ...open(name), replace: denied });
             await assert.rejects(storage.createTimer(units, id, [daily], false), hasProblem("access-denied"));
             assert.false(files.has(path));
@@ -633,13 +642,25 @@ QUnit.module("task storage", hooks => {
             files.set(dir, null);
             fixture();
             unit = {
-                Id: name, LoadState: "loaded", FragmentPath: path, DropInPaths: [], NeedDaemonReload: false,
-                ActiveState: "active", SubState: "waiting", UnitFileState: "enabled",
+                Id: name,
+                LoadState: "loaded",
+                FragmentPath: path,
+                DropInPaths: [],
+                NeedDaemonReload: false,
+                ActiveState: "active",
+                SubState: "waiting",
+                UnitFileState: "enabled",
             };
             timer = {
-                Unit: service, TimersCalendar: [dailyEntry], TimersMonotonic: [], Persistent: true,
-                OnClockChange: false, OnTimezoneChange: false,
-                DeferReactivation: false, NextElapseUSecRealtime: 1800000000000000, LastTriggerUSec: 1799900000000000,
+                Unit: service,
+                TimersCalendar: [dailyEntry],
+                TimersMonotonic: [],
+                Persistent: true,
+                OnClockChange: false,
+                OnTimezoneChange: false,
+                DeferReactivation: false,
+                NextElapseUSecRealtime: 1800000000000000,
+                LastTriggerUSec: 1799900000000000,
             };
             calls = [];
             failure = undefined;
@@ -671,7 +692,7 @@ QUnit.module("task storage", hooks => {
                 return [Object.fromEntries(Object.entries(values).map(([key, v]) => [key, { v }]))];
             };
         });
-        hooks.afterEach(() => { cockpit.file = open; });
+        hooks.afterEach(() => { cockpit.file = open });
 
         QUnit.test("listing shares the monitor bus, reads only verified tasks and isolates timer errors", async assert => {
             const ids = [id, crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
@@ -717,7 +738,8 @@ QUnit.module("task storage", hooks => {
                 assert.ok(list[3].error);
                 assert.deepEqual(schedules, { [id]: "Daily", [ids[1]]: "Manual", [ids[2]]: "Unavailable" });
                 assert.deepEqual(Object.values(states), ["idle", "idle", "idle"]);
-                assert.deepEqual(inspected.sort(), services.slice(0, 3).map(file => file.replace(".service", ".timer")).sort());
+                assert.deepEqual(inspected.sort(), services.slice(0, 3).map(file => file.replace(".service", ".timer"))
+                        .sort());
                 assert.true(methods.every(method => ["Subscribe", "ListUnitFilesByPatterns", "LoadUnit", "GetAll"].includes(method)));
                 assert.strictEqual(methods.filter(method => method === "Subscribe").length, 1);
             } finally {
@@ -812,9 +834,15 @@ QUnit.module("task storage", hooks => {
 
         QUnit.test("runtime state and optional timestamps are separate from configuration", async assert => {
             assert.deepEqual(await inspect(), {
-                rules: [daily], tag: "original", deferReactivation: false, supportsDeferReactivation: true,
-                activeState: "active", subState: "waiting", unitFileState: "enabled",
-                nextElapseUSecRealtime: timer.NextElapseUSecRealtime, lastTriggerUSec: timer.LastTriggerUSec,
+                rules: [daily],
+                tag: "original",
+                deferReactivation: false,
+                supportsDeferReactivation: true,
+                activeState: "active",
+                subState: "waiting",
+                unitFileState: "enabled",
+                nextElapseUSecRealtime: timer.NextElapseUSecRealtime,
+                lastTriggerUSec: timer.LastTriggerUSec,
             });
             assert.deepEqual(calls, ["LoadUnit", "GetAll", "GetAll"]);
             Object.assign(unit, { ActiveState: "inactive", SubState: "dead", UnitFileState: "disabled" });
@@ -844,10 +872,23 @@ QUnit.module("task storage", hooks => {
 
         QUnit.test("reject unexpected, stale or incomplete unit and timer properties", async assert => {
             for (const [values, changes] of [
-                [unit, { Id: service, FragmentPath: "/other/" + name, DropInPaths: ["override.conf"], NeedDaemonReload: true,
-                    LoadState: "error", ActiveState: null, SubState: 1, UnitFileState: "" }],
-                [timer, { Unit: "other.service", Persistent: false, TimersMonotonic: [["OnBootUSec", 1, 2]],
-                    TimersCalendar: [dailyEntry, dailyEntry], DeferReactivation: "false" }],
+                [unit, {
+                    Id: service,
+                    FragmentPath: "/other/" + name,
+                    DropInPaths: ["override.conf"],
+                    NeedDaemonReload: true,
+                    LoadState: "error",
+                    ActiveState: null,
+                    SubState: 1,
+                    UnitFileState: ""
+                }],
+                [timer, {
+                    Unit: "other.service",
+                    Persistent: false,
+                    TimersMonotonic: [["OnBootUSec", 1, 2]],
+                    TimersCalendar: [dailyEntry, dailyEntry],
+                    DeferReactivation: "false"
+                }],
             ]) {
                 for (const [key, wrong] of Object.entries(changes)) {
                     const original = values[key];
@@ -954,9 +995,17 @@ QUnit.module("task storage", hooks => {
             const operations = [];
             const signals = new Set();
             const state = {
-                supported: true, enabled: false, active: false, stamp: true, last: 0, result: "done",
-                next: 1800000000000000, finalCalls: [],
-                job: [0, "/"], early: false, closeHandlers: new Set(),
+                supported: true,
+                enabled: false,
+                active: false,
+                stamp: true,
+                last: 0,
+                result: "done",
+                next: 1800000000000000,
+                finalCalls: [],
+                job: [0, "/"],
+                early: false,
+                closeHandlers: new Set(),
             };
             function setEnabled(enabled) {
                 state.enabled = enabled;
@@ -1000,19 +1049,30 @@ QUnit.module("task storage", hooks => {
                     assert.strictEqual(target, object);
                     const content = state.content;
                     const found = content !== undefined || state.external;
-                    const props = args[0] === systemd + ".Unit" ? {
-                        Id: name, FragmentPath: found ? path : "", LoadState: found ? "loaded" : "not-found",
-                        DropInPaths: [], NeedDaemonReload: !!state.stale, ActiveState: state.active ? "active" : "inactive",
-                        SubState: state.active ? "waiting" : "dead", Job: state.timerJob || [0, "/"],
-                        UnitFileState: !found ? "" : state.enabled ? "enabled" : "disabled",
-                        ...(state.active && state.finalUnit),
-                    } : {
-                        Unit: service, TimersMonotonic: [],
-                        TimersCalendar: [...content.matchAll(/^OnCalendar=(.+)$/gm)].map(match => ["OnCalendar", match[1], 0]),
-                        Persistent: true, OnClockChange: false, OnTimezoneChange: false, LastTriggerUSec: state.last,
-                        ...(state.active && state.next !== undefined && { NextElapseUSecRealtime: state.next }),
-                        ...(state.supported ? { DeferReactivation: content.includes("DeferReactivation=true") } : {}),
-                    };
+                    const props = args[0] === systemd + ".Unit"
+                        ? {
+                            Id: name,
+                            FragmentPath: found ? path : "",
+                            LoadState: found ? "loaded" : "not-found",
+                            DropInPaths: [],
+                            NeedDaemonReload: !!state.stale,
+                            ActiveState: state.active ? "active" : "inactive",
+                            SubState: state.active ? "waiting" : "dead",
+                            Job: state.timerJob || [0, "/"],
+                            UnitFileState: !found ? "" : state.enabled ? "enabled" : "disabled",
+                            ...(state.active && state.finalUnit),
+                        }
+                        : {
+                            Unit: service,
+                            TimersMonotonic: [],
+                            TimersCalendar: [...content.matchAll(/^OnCalendar=(.+)$/gm)].map(match => ["OnCalendar", match[1], 0]),
+                            Persistent: true,
+                            OnClockChange: false,
+                            OnTimezoneChange: false,
+                            LastTriggerUSec: state.last,
+                            ...(state.active && state.next !== undefined && { NextElapseUSecRealtime: state.next }),
+                            ...(state.supported ? { DeferReactivation: content.includes("DeferReactivation=true") } : {}),
+                        };
                     return [Object.fromEntries(Object.entries(props).map(([key, v]) => [key, { v }]))];
                 }
                 if (method === "Get") {
@@ -1438,14 +1498,16 @@ QUnit.module("task storage", hooks => {
 
             function loseServiceReply(afterWrite) {
                 const file = cockpit.file;
-                cockpit.file = name => name !== unit ? file(name) : {
-                    ...file(name),
-                    async replace(content, tag) {
-                        const written = file(name).replace(content, tag);
-                        afterWrite?.(written);
-                        throw new Error("Reply lost");
-                    },
-                };
+                cockpit.file = name => name !== unit
+                    ? file(name)
+                    : {
+                        ...file(name),
+                        async replace(content, tag) {
+                            const written = file(name).replace(content, tag);
+                            afterWrite?.(written);
+                            throw new Error("Reply lost");
+                        },
+                    };
             }
 
             for (const schedules of [[], multiple]) {
@@ -1484,7 +1546,7 @@ QUnit.module("task storage", hooks => {
                     await assert.rejects(save({ ...task, destination: "/旅行/sub" }, schedules), hasProblem("invalid-task"));
                     cockpit.file = name => ({
                         ...file(name),
-                        replace() { throw Object.assign(new Error("Denied"), { problem: "access-denied" }); },
+                        replace() { throw Object.assign(new Error("Denied"), { problem: "access-denied" }) },
                     });
                     await assert.rejects(create(schedules), hasProblem("access-denied"));
                     assert.false(files.has(unit));
@@ -1703,13 +1765,15 @@ QUnit.module("task storage", hooks => {
 
             QUnit.test("a lost reply after publication never authorizes an automatic retry", async assert => {
                 const file = cockpit.file;
-                cockpit.file = name => name !== path ? file(name) : {
-                    ...file(name),
-                    replace(content, tag) {
-                        file(name).replace(content, tag);
-                        throw new Error("Disconnected");
-                    },
-                };
+                cockpit.file = name => name !== path
+                    ? file(name)
+                    : {
+                        ...file(name),
+                        replace(content, tag) {
+                            file(name).replace(content, tag);
+                            throw new Error("Disconnected");
+                        },
+                    };
                 const partial = await create(rules);
                 assert.strictEqual(partial.id, saved.id);
                 assert.notOk(partial.retry);
@@ -1828,7 +1892,7 @@ QUnit.module("task storage", hooks => {
         QUnit.test("permission denial and creation conflict never enable or overwrite", async assert => {
             cockpit.file = file => ({
                 ...open(file),
-                replace() { throw Object.assign(new Error("Denied"), { problem: "access-denied" }); },
+                replace() { throw Object.assign(new Error("Denied"), { problem: "access-denied" }) },
             });
             await assert.rejects(activate(), hasProblem("access-denied"));
             assert.false(files.has(path));
