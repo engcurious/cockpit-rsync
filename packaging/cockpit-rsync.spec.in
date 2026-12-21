@@ -1,7 +1,7 @@
 Name: cockpit-rsync
 Version: %{VERSION}
 Release: 1%{?dist}
-Summary: Cockpit interface for rsync
+Summary: File synchronization with rsync for Cockpit
 License: LGPL-2.1-or-later
 URL:     https://github.com/engcurious/cockpit-rsync
 
@@ -39,8 +39,10 @@ Requires: rsync
 %{NPM_PROVIDES}
 
 %description
-This Cockpit add-on provides a page for rsync.
-File synchronization is not yet available.
+Cockpit rsync is a Cockpit extension for managing file
+synchronization tasks using rsync. It supports manual and
+scheduled synchronization through native systemd user
+services and timers.
 
 %prep
 %autosetup -n %{name}

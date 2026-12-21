@@ -8,19 +8,22 @@ Create, preview, run and monitor synchronization tasks directly from the Cockpit
 
 ## Features
 
-- Create and edit synchronization tasks.
+- Create, edit and delete synchronization tasks.
 - Synchronize multiple source directories to a single destination.
 - Configure rsync options.
 - Preview changes before synchronization.
-- Start and stop tasks.
-- Monitor execution status in real time.
+- Run and stop tasks manually.
+- Schedule automatic synchronization.
+- Monitor execution status and upcoming runs.
 
 ## How it works
 
-Each synchronization task is stored as a native systemd user service and executed using rsync. Tasks remain accessible and manageable through standard Linux tools, independently of the Cockpit interface.
+Each synchronization task is stored as a native systemd user service and executed using rsync. Scheduled tasks use systemd user timers.
+
+Tasks remain accessible and manageable through standard Linux tools, independently of the Cockpit interface.
 
 No additional background daemon or database is required.
 
 ## Project status
 
-Currently under active development. Local synchronization is supported, with remote synchronization and scheduling planned for future releases.
+Currently under active development. Local synchronization is supported. Remote synchronization is planned for a future release.

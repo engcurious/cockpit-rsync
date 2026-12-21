@@ -1113,6 +1113,14 @@ msgstr "Dateisynchronisierung mit rsync"
 msgid "This Cockpit add-on provides a page for rsync. File synchronization is not yet available."
 msgstr "Diese Cockpit-Erweiterung bietet eine Seite für rsync. Dateisynchronisierung ist noch nicht verfügbar."
 
+#: io.github.engcurious.cockpit_rsync.metainfo.xml:6
+msgid "Synchronize files using rsync"
+msgstr "Dateien mit rsync synchronisieren"
+
+#: io.github.engcurious.cockpit_rsync.metainfo.xml:8
+msgid "Create, manage and schedule file synchronization tasks directly from the Cockpit web interface. Preview changes, run tasks manually and monitor synchronization status."
+msgstr "Erstellen, verwalten und planen Sie Aufgaben zur Dateisynchronisierung direkt in der Cockpit-Weboberfläche. Zeigen Sie Änderungen in der Vorschau an, führen Sie Aufgaben manuell aus und überwachen Sie den Synchronisierungsstatus."
+
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:15
 msgid "engcurious"
 msgstr "engcurious"

@@ -2,10 +2,10 @@
 <component type="addon">
   <id>io.github.engcurious.cockpit_rsync</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <name>rsync</name>
-  <summary>File synchronization with rsync</summary>
+  <name>File synchronization</name>
+  <summary>Synchronize files using rsync</summary>
   <description>
-    <p>This Cockpit add-on provides a page for rsync. File synchronization is not yet available.</p>
+    <p>Create, manage and schedule file synchronization tasks directly from the Cockpit web interface. Preview changes, run tasks manually and monitor synchronization status.</p>
   </description>
   <extends>org.cockpit_project.cockpit</extends>
   <launchable type="cockpit-manifest">rsync</launchable>
