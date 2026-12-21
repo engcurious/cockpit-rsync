@@ -157,19 +157,13 @@ srpm: $(TARFILE) $(NODE_CACHE) $(SPEC)
 
 # convenience target for developers
 rpm: $(TARFILE) $(NODE_CACHE) $(SPEC)
-	mkdir -p "`pwd`/output"
-	mkdir -p "`pwd`/rpmbuild"
+	# Build outside the checkout so Node cannot resolve its development dependencies.
+	set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	rpmbuild -bb \
-	  --define "_sourcedir `pwd`" \
-	  --define "_specdir `pwd`" \
-	  --define "_builddir `pwd`/rpmbuild" \
-	  --define "_srcrpmdir `pwd`" \
-	  --define "_rpmdir `pwd`/output" \
-	  --define "_buildrootdir `pwd`/build" \
-	  $(SPEC)
-	find `pwd`/output -name '*.rpm' -printf '%f\n' -exec mv {} . \;
-	rm -r "`pwd`/rpmbuild"
-	rm -r "`pwd`/output" "`pwd`/build"
+	  --define "_topdir $$tmp" \
+	  --define "_sourcedir $(CURDIR)" \
+	  $(SPEC); \
+	mv "$$tmp"/RPMS/noarch/$(RPM_NAME)-*.rpm .
 
 # build a VM with locally built distro pkgs installed
 # disable networking, VM images have mock/pbuilder with the common build dependencies pre-installed
