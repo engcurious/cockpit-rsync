@@ -491,6 +491,12 @@ class TestApplication(testlib.MachineCase):
             cockpit.dbus = (...args) => {
                 const bus = dbus(...args);
                 if (args[0] === "org.freedesktop.systemd1") {
+                    const subscribe = bus.subscribe.bind(bus);
+                    bus.subscribe = (match, callback, ...rest) => {
+                        if (match.member === "PropertiesChanged")
+                            window.timerSignal = callback;
+                        return subscribe(match, callback, ...rest);
+                    };
                     const call = bus.call.bind(bus);
                     bus.call = (...params) => {
                         const method = params[2];
@@ -522,7 +528,35 @@ class TestApplication(testlib.MachineCase):
         self.assertEqual(len(units), 1)
         timer = units[0].removesuffix(".service") + ".timer"
         before = m.execute(f"stat -c '%i %y' {timer}")
+        b.go("#/")
+        row = '#app table[aria-label="Tasks"] tbody'
+        b.wait_text(f'{row} td[data-label="Schedule"]', "Disabled")
+        b.wait_text(f'{row} td[data-label="Next run"]', "—")
+        b.wait_visible(f'{row} button[aria-label="Run now: Scheduled"]:enabled')
+        b.click(f"{row} tr:first-child td:first-child button")
+        details = f"{row} tr:last-child dl > :last-child"
+        b.wait_text(f"{details} dt", "Schedule")
+        b.wait_in_text(f"{details} dd", "Every Monday and Thursday at 02:00.")
+        b.wait_in_text(f"{details} dd", "Every day at 21:30.")
+        b.wait_in_text(f"{details} dd", "Times use the server’s local time zone.")
+
+        # Simulate a deadline change without starting the disposable timer.
         identifier = units[0].removeprefix(f"{directory}/cockpit-rsync-").removesuffix(".service")
+        obj = "/org/freedesktop/systemd1/unit/cockpit_2drsync_2d" + identifier.replace("-", "_2d") + "_2etimer"
+        b.eval_js(f"""(() => {{
+            const signal = (iface, fields) => window.timerSignal("{obj}", "", "", ["org.freedesktop.systemd1." + iface, fields, []]);
+            signal("Unit", {{ ActiveState: {{v: "active"}}, SubState: {{v: "waiting"}}, UnitFileState: {{v: "enabled"}} }});
+            signal("Timer", {{ NextElapseUSecRealtime: {{v: 1900000000000000}} }});
+        }})()""")
+        b.wait_text(f'{row} td[data-label="Schedule"]', "2 schedules")
+        next_run = f'{row} td[data-label="Next run"] time'
+        b.wait_attr(next_run, "datetime", b.eval_js("new Date(1900000000000).toISOString()"))
+        b.wait_text(next_run, b.eval_js("""new Intl.DateTimeFormat(cockpit.language.replace('_', '-'), {
+            year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"
+        }).format(1900000000000)"""))
+        b.wait_visible(f"{details} dt")
+        self.assertEqual(m.execute(f"stat -c '%i %y' {timer}"), before)
+        self.assertEqual(b.eval_js("window.timerChanges"), ["CleanUnit"])
         b.go(f"#/tasks/{identifier}/edit")
         b.wait_text("#app h1", "Edit task")
         b.wait_visible("#task-schedule-0-weekday-Mon:checked")
@@ -657,6 +691,10 @@ class TestApplication(testlib.MachineCase):
         rows = f"{table} tbody"
         b.wait_count(rows, 1)
         b.wait_text(f"{rows} strong", "Daily backup")
+        b.wait_in_text(f"{table} thead", "Schedule")
+        b.wait_in_text(f"{table} thead", "Next run")
+        b.wait_text(f'{rows} td[data-label="Schedule"]', "Manual")
+        b.wait_text(f'{rows} td[data-label="Next run"]', "—")
         toggle = f"{rows} tr:first-child td:first-child button"
         b.wait_attr(toggle, "aria-expanded", "false")
         b.wait_text(f"{rows} tr:first-child dl > :first-child dt", "Source")
@@ -771,6 +809,7 @@ class TestApplication(testlib.MachineCase):
         self.login_and_go("/rsync", superuser=False)
         b.wait_count("#app table tbody tr", 2)
         b.wait_count('#app table [aria-label="Not available"]', 2)
+        b.wait_count('#app table td[data-label="Schedule"]:contains("Unavailable")', 2)
         b.wait_count("#app table button", 2)
         b.wait_not_present('#app table dl, #app .pf-v6-c-alert')
         self.assertNotIn("No tasks", b.text("#app"))

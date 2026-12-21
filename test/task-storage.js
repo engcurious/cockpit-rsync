@@ -3,6 +3,7 @@
 import { registerHooks } from "node:module";
 import { resolve } from "node:path";
 import QUnit from "qunit";
+import { monitorTasks } from "../src/tasks/task-execution.ts";
 import { serializeTask } from "../src/tasks/tasks.ts";
 
 const dir = "/xdg/systemd/user";
@@ -39,6 +40,8 @@ const cockpit = {
     user: () => ({ id: 1001 }),
     message: String,
     gettext: String,
+    language: "en",
+    ngettext: (one, many, n) => n === 1 ? one : many,
     format: (text, ...args) => text.replace(/\$(\d)/g, (_, i) => args[i]),
     spawn([program, option, , ...paths]) {
         if (program === "date" && option === "-u") return hostTime + "\n";
@@ -111,6 +114,7 @@ QUnit.module("task storage", hooks => {
             resolve(specifier, context, next) {
                 if (specifier === "cockpit" || specifier === "cockpit/fsinfo")
                     return { shortCircuit: true, url: import.meta.url };
+                if (specifier === "timeformat") return next("../../pkg/lib/timeformat.ts", context);
                 if (specifier === "./task-execution.js") return next("./task-execution.ts", context);
                 if (specifier === "./task-storage.js") return next("./task-storage.ts", context);
                 if (specifier === "./timer-lifecycle.js") return next("./timer-lifecycle.ts", context);
@@ -120,7 +124,7 @@ QUnit.module("task storage", hooks => {
         });
         try {
             storage = { ...await import("../src/tasks/task-storage.ts"), ...await import("../src/tasks/timer-lifecycle.ts"),
-                ...await import("../src/tasks/task-save.ts") };
+                ...await import("../src/tasks/task-save.ts"), ...await import("../src/tasks/schedule-format.ts") };
             ({ serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();
@@ -606,6 +610,129 @@ QUnit.module("task storage", hooks => {
             };
         });
         hooks.afterEach(() => { cockpit.file = open; });
+
+        QUnit.test("listing shares the monitor bus, reads only verified tasks and isolates timer errors", async assert => {
+            const ids = [id, crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+            const services = ids.map(key => `cockpit-rsync-${key}.service`);
+            for (const [i, filename] of services.entries())
+                files.set(dir + "/" + filename, i === 3 ? "unsupported" : serializeTask(task, created));
+            const inspectCall = units.bus.call;
+            const inspected = [];
+            const methods = [];
+            const listeners = new Set();
+            const events = new EventTarget();
+            const bus = units.bus;
+            bus.addEventListener = events.addEventListener.bind(events);
+            bus.removeEventListener = events.removeEventListener.bind(events);
+            bus.subscribe = ({ member }) => {
+                assert.false(listeners.has(member), "Only one subscription for " + member);
+                listeners.add(member);
+                return { remove: () => listeners.delete(member) };
+            };
+            bus.call = async (target, iface, method, args) => {
+                methods.push(method);
+                if (method === "Subscribe") return [];
+                if (method === "LoadUnit" && args[0].endsWith(".timer")) {
+                    inspected.push(args[0]);
+                    if (args[0].includes(ids[1])) throw dbusError(systemd + ".NoSuchUnit");
+                    if (args[0].includes(ids[2])) throw dbusError("org.freedesktop.DBus.Error.AccessDenied");
+                    return inspectCall(target, iface, method, args);
+                }
+                if (target === object) return inspectCall(target, iface, method, args);
+                return call(target, iface, method, args);
+            };
+            cockpit.file = file => ({ ...open(file), replace: () => assert.ok(false, "Unexpected write") });
+            const states = {};
+            const schedules = {};
+            const monitor = monitorTasks(bus, (key, state) => { states[key] = state }, {
+                inspect: key => storage.inspectTimer(units, key),
+                update: (key, value) => { schedules[key] = storage.scheduleSummary(value).label },
+            });
+            try {
+                await monitor.ready;
+                const list = await storage.listTasks(monitor.verified, units);
+                assert.deepEqual(list.map(entry => entry.id), ids);
+                assert.ok(list[3].error);
+                assert.deepEqual(schedules, { [id]: "Daily", [ids[1]]: "Manual", [ids[2]]: "Unavailable" });
+                assert.deepEqual(Object.values(states), ["idle", "idle", "idle"]);
+                assert.deepEqual(inspected.sort(), services.slice(0, 3).map(file => file.replace(".service", ".timer")).sort());
+                assert.true(methods.every(method => ["Subscribe", "ListUnitFilesByPatterns", "LoadUnit", "GetAll"].includes(method)));
+                assert.strictEqual(methods.filter(method => method === "Subscribe").length, 1);
+            } finally {
+                monitor.close();
+            }
+            assert.strictEqual(listeners.size, 0);
+        });
+
+        QUnit.test("manual and failed inspections are distinct and have no deadline", async assert => {
+            files.delete(path);
+            failure = dbusError(systemd + ".NoSuchUnit");
+            assert.deepEqual(storage.scheduleSummary(await inspect()), { label: "Manual" });
+            failure = dbusError("org.freedesktop.DBus.Error.AccessDenied");
+            const unverified = await inspect().catch(() => undefined);
+            assert.deepEqual(storage.scheduleSummary(unverified), { label: "Unavailable", severity: "warning" });
+        });
+
+        for (const [rule, label, description] of [
+            [{ frequency: "hourly", minute: 0 }, "Hourly", "Every hour, on the hour."],
+            [{ frequency: "hourly", minute: 1 }, "Hourly", "Every hour, 1 minute past the hour."],
+            [daily, "Daily", "Every day at 02:00."],
+            [{ frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" }, "Weekly", "Every Monday and Tuesday at 21:00."],
+            [{ frequency: "monthly", day: 31, time: "07:05" }, "Monthly", "On day 31 of every month at 07:05."],
+        ]) {
+            QUnit.test("schedule column and expanded description: " + description, async assert => {
+                const snapshot = await inspect();
+                const summary = storage.scheduleSummary({ ...snapshot, rules: [rule] });
+                assert.strictEqual(summary.label, label);
+                assert.strictEqual(summary.next.getTime(), timer.NextElapseUSecRealtime / 1000);
+                assert.strictEqual(storage.describeSchedule(rule), description);
+            });
+        }
+
+        QUnit.test("multiple rules retain independent days and times in file order", async assert => {
+            const rules = [
+                { frequency: "weekly", weekdays: ["Mon", "Tue"], time: "21:00" },
+                { frequency: "weekly", weekdays: ["Sat", "Sun"], time: "11:00" },
+                daily,
+            ];
+            fixture(rules);
+            timer.TimersCalendar = [dailyEntry, ["OnCalendar", "Sat,Sun *-*-* 11:00:00", 0], ["OnCalendar", "Mon,Tue *-*-* 21:00:00", 0]];
+            const snapshot = await inspect();
+            assert.strictEqual(storage.scheduleSummary(snapshot).label, "3 schedules");
+            assert.deepEqual(snapshot.rules.map(storage.describeSchedule), [
+                "Every Monday and Tuesday at 21:00.", "Every Saturday and Sunday at 11:00.", "Every day at 02:00.",
+            ]);
+        });
+
+        for (const [enabled, active, sub, label, next] of [
+            ["enabled", "active", "waiting", "Daily", true],
+            ["enabled", "inactive", "dead", "Inactive", false],
+            ["disabled", "inactive", "dead", "Disabled", false],
+            ["disabled", "active", "waiting", "Disabled (active)", true],
+            ["enabled", "failed", "failed", "Failed", false],
+            ["enabled", "active", "elapsed", "Elapsed", false],
+            ["masked", "active", "waiting", "Unavailable", false],
+            ["enabled", "activating", "start", "Unavailable", false],
+        ]) {
+            QUnit.test(`timer display for ${enabled} ${active}/${sub}`, async assert => {
+                Object.assign(unit, { UnitFileState: enabled, ActiveState: active, SubState: sub });
+                const snapshot = await inspect();
+                const summary = storage.scheduleSummary(snapshot);
+                assert.strictEqual(summary.label, label);
+                assert.strictEqual(!!summary.next, next);
+                assert.deepEqual(snapshot.rules, [daily], "Expanded details retain the configured rules");
+            });
+        }
+
+        QUnit.test("a running timer may have no deadline, a waiting timer requires one", async assert => {
+            for (const invalid of [undefined, 0, -1, 0.5, Infinity, NaN, 2 ** 64, "1800000000000000"]) {
+                timer.NextElapseUSecRealtime = invalid;
+                unit.SubState = "running";
+                assert.deepEqual(storage.scheduleSummary(await inspect()), { label: "Daily" });
+                unit.SubState = "waiting";
+                assert.deepEqual(storage.scheduleSummary(await inspect()), { label: "Unavailable", severity: "warning" });
+            }
+        });
 
         QUnit.test("manual requires absence on disk and in the manager", async assert => {
             files.delete(path);

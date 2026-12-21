@@ -8,7 +8,7 @@ const idle = { ActiveState: { v: "inactive" }, SubState: { v: "dead" } };
 const running = { ActiveState: { v: "activating" }, SubState: { v: "start" } };
 const success = { Result: { v: "success" }, ExecMainCode: { v: 1 }, ExecMainStatus: { v: 0 } };
 
-async function fixture(error) {
+async function fixture(error, schedules) {
     const signals = new Map();
     const jobs = new Set();
     const events = new EventTarget();
@@ -34,7 +34,7 @@ async function fixture(error) {
         removeEventListener: events.removeEventListener.bind(events),
         close: () => events.dispatchEvent(new Event("close")),
     };
-    const monitor = monitorTasks(bus, (id, value) => { states[id] = value });
+    const monitor = monitorTasks(bus, (id, value) => { states[id] = value }, schedules);
     await monitor.ready;
     return {
         states,
@@ -333,4 +333,113 @@ QUnit.test("subscription failure, disconnection and cleanup", async assert => {
     assert.equal(signals.size, 0);
     verify("b");
     assert.deepEqual(states, { a: "unknown" });
+});
+
+QUnit.module("schedule monitoring", () => {
+    const timerPath = id => path(id).replace(/service$/, "timer");
+    const waiting = {
+        activeState: "active", subState: "waiting", unitFileState: "enabled",
+        rules: [{ frequency: "daily", time: "02:00" }], nextElapseUSecRealtime: 1800000000000000,
+    };
+
+    async function watch(inspect) {
+        const timers = {};
+        const reads = [];
+        const result = await fixture(undefined, {
+            async inspect(id) {
+                reads.push(id);
+                return inspect(id);
+            },
+            update(id, value) { timers[id] = value },
+        });
+        const signal = (member, ...args) => result.signals.get(member)("", "", "", args);
+        return {
+            ...result, reads, timers, signal,
+            timerChange: (id, iface, fields, invalid = []) =>
+                result.signals.get("PropertiesChanged")(timerPath(id), "", "", [systemd + "." + iface, fields, invalid]),
+        };
+    }
+
+    QUnit.test("timer and execution signals stay independent without repeated discovery", async assert => {
+        const { monitor, verify, states, reads, timers, timerChange, change, signals } = await watch(() => waiting);
+        await verify("a");
+        await verify("b");
+        await timerChange("a", "Unit", { ActiveState: { v: "inactive" }, SubState: { v: "dead" }, UnitFileState: { v: "disabled" } });
+        assert.strictEqual(timers.a.unitFileState, "disabled");
+        assert.strictEqual(timers.a.activeState, "inactive");
+        assert.strictEqual(timers.a.subState, "dead");
+        assert.strictEqual(timers.b, waiting);
+        assert.deepEqual(states, { a: "idle", b: "idle" });
+        await timerChange("b", "Timer", { NextElapseUSecRealtime: { v: 1900000000000000 } });
+        assert.strictEqual(timers.b.nextElapseUSecRealtime, 1900000000000000);
+        await timerChange("b", "Timer", { NextElapseUSecRealtime: { v: 2 ** 64 } });
+        await change("b", running);
+        assert.strictEqual(timers.b.nextElapseUSecRealtime, null);
+        assert.strictEqual(states.b, "running");
+        await timerChange("a", "Timer", { LastTriggerUSec: { v: 42 } });
+        await timerChange("unknown", "Unit", running);
+        assert.deepEqual(reads, ["a", "b"]);
+        monitor.close();
+        assert.strictEqual(signals.size, 0);
+    });
+
+    QUnit.test("manager refresh discovers creation, edits and removal, even after a failed read", async assert => {
+        let current = null;
+        const { verify, timers, states, monitor, signal, timerChange, reads } = await watch(id => {
+            if (id === "bad") throw new Error("Denied");
+            return current;
+        });
+        await Promise.all([verify("bad"), verify("good")]);
+        assert.strictEqual(timers.bad, undefined);
+        assert.strictEqual(timers.good, null);
+        assert.strictEqual(states.bad, "idle");
+        current = waiting;
+        await signal("UnitFilesChanged");
+        assert.strictEqual(timers.good, waiting);
+        current = { ...waiting, rules: [{ frequency: "hourly", minute: 12 }] };
+        await signal("Reloading", true);
+        assert.strictEqual(timers.good, waiting);
+        await signal("Reloading", false);
+        assert.strictEqual(timers.good, current);
+        reads.length = 0;
+        current = { ...current, nextElapseUSecRealtime: 1900000000000000 };
+        await timerChange("good", "Timer", {}, ["NextElapseUSecRealtime"]);
+        assert.strictEqual(timers.good, current);
+        assert.deepEqual(reads, ["good"]);
+        current = null;
+        await signal("UnitRemoved", "a.timer", timerPath("good"));
+        assert.strictEqual(timers.good, null);
+        await signal("UnitRemoved", "a.timer", timerPath("good"));
+        assert.deepEqual(reads, ["good", "good"], "Do not reload garbage-collected manual timers");
+        monitor.close();
+    });
+
+    QUnit.test("a signal during inspection invalidates the late result and coalesces further changes", async assert => {
+        const pending = Promise.withResolvers();
+        let current = pending.promise;
+        const { verify, timers, monitor, timerChange, reads } = await watch(() => current);
+        const first = verify("a");
+        await timerChange("a", "Timer", {}, ["TimersCalendar"]);
+        await timerChange("a", "Unit", { UnitFileState: { v: "disabled" } });
+        current = { ...waiting, unitFileState: "disabled" };
+        pending.resolve(waiting);
+        await first;
+        assert.strictEqual(timers.a, current);
+        assert.deepEqual(reads, ["a", "a"]);
+        monitor.close();
+    });
+
+    QUnit.test("disconnect clears stale deadlines and cleanup ignores pending inspections", async assert => {
+        const pending = Promise.withResolvers();
+        const { bus, verify, monitor, signals, timers } = await watch(id => id === "a" ? waiting : pending.promise);
+        await verify("a");
+        const reading = verify("b");
+        bus.close();
+        assert.strictEqual(timers.a, undefined);
+        monitor.close();
+        pending.resolve(waiting);
+        await reading;
+        assert.strictEqual(timers.b, undefined);
+        assert.strictEqual(signals.size, 0);
+    });
 });

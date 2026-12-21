@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-/// <reference lib="es2021.intl" />
 
 import React from 'react';
 import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
@@ -20,8 +19,8 @@ import { PlusIcon } from '@patternfly/react-icons/dist/esm/icons/plus-icon.js';
 
 import cockpit from 'cockpit';
 import { FormHelper } from 'cockpit-components-form-helper.jsx';
-import { dateFormatLang } from 'timeformat';
-import { inRange, scheduleTime, scheduleWeekdays, type Schedule } from './timers.js';
+import { describeSchedule, frequencies, weekdayLabels } from './schedule-format.js';
+import { inRange, type Schedule } from './timers.js';
 
 const _ = cockpit.gettext;
 
@@ -36,40 +35,6 @@ export interface ScheduleRule {
 
 export function scheduleRule(id: number, rule?: Schedule): ScheduleRule {
     return { id, frequency: "daily", minute: 0, day: 1, weekdays: ["Mon"], time: "02:00", ...rule };
-}
-
-const weekdayLabels = (): Record<string, string> => ({
-    Mon: _("Monday"),
-    Tue: _("Tuesday"),
-    Wed: _("Wednesday"),
-    Thu: _("Thursday"),
-    Fri: _("Friday"),
-    Sat: _("Saturday"),
-    Sun: _("Sunday"),
-});
-
-function describeSchedule({ frequency, minute, time, weekdays, day }: ScheduleRule) {
-    if (frequency === "hourly") {
-        if (!inRange(minute, 0, 59))
-            return;
-        if (minute === 0)
-            return _("Every hour, on the hour.");
-        return cockpit.format(cockpit.ngettext("Every hour, $0 minute past the hour.", "Every hour, $0 minutes past the hour.", minute), minute);
-    }
-
-    const at = scheduleTime(time);
-    if (!at)
-        return;
-    if (frequency === "daily")
-        return cockpit.format(_("Every day at $0."), at);
-    if (frequency === "monthly" && inRange(day, 1, 31))
-        return cockpit.format(_("On day $0 of every month at $1."), day, at);
-    if (frequency === "weekly") {
-        const days = scheduleWeekdays(weekdays);
-        const labels = weekdayLabels();
-        if (days)
-            return cockpit.format(_("Every $0 at $1."), new Intl.ListFormat(dateFormatLang()).format(days.map(day => labels[day])), at);
-    }
 }
 
 const ScheduleFields = ({ rule, update, disabled }: {
@@ -199,10 +164,9 @@ export const TaskSchedule = ({ rules, setRules, disabled, duplicate }: {
                                         id={prefix + "-frequency"} value={rule.frequency} isDisabled={disabled} autoFocus
                                         onChange={(_, value) => update({ frequency: value as ScheduleRule["frequency"] })}
                                     >
-                                        <FormSelectOption value="hourly" label={_("Hourly")} />
-                                        <FormSelectOption value="daily" label={_("Daily")} />
-                                        <FormSelectOption value="weekly" label={_("Weekly")} />
-                                        <FormSelectOption value="monthly" label={_("Monthly")} />
+                                        {Object.entries(frequencies()).map(([value, label]) => (
+                                            <FormSelectOption key={value} value={value} label={label} />
+                                        ))}
                                     </FormSelect>
                                 </SplitItem>
                                 <SplitItem>

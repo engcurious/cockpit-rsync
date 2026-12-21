@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 import type cockpit from "cockpit";
+import type { TaskTimer } from "./task-storage.js";
 
 export const systemd = "org.freedesktop.systemd1";
 export const root = "/org/freedesktop/systemd1";
@@ -12,6 +13,10 @@ const keys = [...unitKeys, ...serviceKeys];
 // A pending read has a null value; explicit undefined blocks reuse across runs.
 type Properties = Record<string, cockpit.Variant | { v: null } | undefined>;
 export type Status = "idle" | "running" | "stopping" | "stopped" | "completed" | "failed" | "unknown";
+
+export function timestamp(value: unknown) {
+    return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
 
 export function canRun(value: Status | undefined) {
     return value === "idle" || value === "completed" || value === "failed" || value === "stopped";
@@ -97,12 +102,94 @@ export function unitJob(bus: cockpit.DBusClient, name: string, method: "StartUni
     }).finally(() => cleanup?.());
 }
 
-export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value: Status) => void) {
+interface TimerEntry {
+    id: string;
+    value?: TaskTimer | undefined;
+    reading?: boolean;
+    dirty?: boolean;
+}
+
+export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value: Status) => void, schedules?: {
+    inspect: (id: string) => Promise<TaskTimer>;
+    update: (id: string, timer: TaskTimer | undefined) => void;
+}) {
     const units = new Map<string, Unit>();
     const paths = new Map<string, string>();
     const starting = new Set<string>();
     const pendingJobs = new Set<() => void>();
     let active = true;
+
+    const timers = new Map<string, TimerEntry>();
+
+    async function refreshTimer(entry: TimerEntry) {
+        if (!active || !schedules)
+            return;
+        if (entry.reading) {
+            entry.dirty = true;
+            return;
+        }
+        entry.reading = true;
+        do {
+            entry.dirty = false;
+            const value = await schedules.inspect(entry.id).catch(() => undefined);
+            if (!active)
+                return;
+            if (!entry.dirty) {
+                entry.value = value;
+                schedules.update(entry.id, value);
+            }
+        } while (entry.dirty);
+        entry.reading = false;
+    }
+
+    async function refreshTimers() {
+        const entries = Array.from(timers.values());
+        for (let i = 0; i < entries.length; i += 8) {
+            if (!active)
+                return;
+            await Promise.all(entries.slice(i, i + 8).map(refreshTimer));
+        }
+    }
+
+    const filesChanged = schedules && bus.subscribe({ path: root, interface: manager, member: "UnitFilesChanged" }, refreshTimers);
+    const reloading = schedules && bus.subscribe({ path: root, interface: manager, member: "Reloading" }, (_p, _i, _s, [busy]) => {
+        if (busy === false)
+            return refreshTimers();
+    });
+
+    function timerChanged(entry: TimerEntry, iface: unknown, fields: Properties, invalidated: unknown) {
+        const runtime = iface === systemd + ".Timer" ? ["NextElapseUSecRealtime"] : [...unitKeys, "UnitFileState"];
+        const config = iface === systemd + ".Timer"
+            ? ["Unit", "TimersCalendar", "TimersMonotonic", "Persistent", "OnClockChange", "OnTimezoneChange", "DeferReactivation"]
+            : ["LoadState", "NeedDaemonReload", "FragmentPath", "DropInPaths", "Id"];
+        const relevant = [...runtime, ...config];
+        const missing = Array.isArray(invalidated) && invalidated.some(key => relevant.includes(key));
+        if (!missing && !relevant.some(key => key in fields))
+            return;
+        const timer = entry.value;
+        if (missing || !timer || entry.reading || config.some(key => key in fields))
+            return refreshTimer(entry);
+
+        // Ordinary state and deadline changes need no file reads.
+        const next = { ...timer };
+        for (const key of runtime) {
+            if (!(key in fields))
+                continue;
+            const value = fields[key]?.v;
+            if (key === "NextElapseUSecRealtime")
+                next.nextElapseUSecRealtime = timestamp(value);
+            else if (typeof value !== "string")
+                return refreshTimer(entry);
+            else if (key === "ActiveState")
+                next.activeState = value;
+            else if (key === "SubState")
+                next.subState = value;
+            else
+                next.unitFileState = value;
+        }
+        entry.value = next;
+        schedules?.update(entry.id, next);
+    }
 
     function notify(unit: Unit) {
         if (active && unit.id)
@@ -149,10 +236,17 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
     const changes = bus.subscribe({
         path_namespace: root + "/unit", interface: properties, member: "PropertiesChanged",
     }, async (path, _iface, _signal, [iface, changed, invalidated]) => {
-        if (!active || !path.startsWith(root + "/unit/cockpit_2drsync_2d") ||
-            (iface !== systemd + ".Unit" && iface !== systemd + ".Service"))
+        if (!active || !path.startsWith(root + "/unit/cockpit_2drsync_2d"))
             return;
         const fields = changed as Properties;
+        if (path.endsWith("_2etimer")) {
+            const entry = timers.get(path);
+            if (entry && (iface === systemd + ".Unit" || iface === systemd + ".Timer"))
+                return timerChanged(entry, iface, fields, invalidated);
+            return;
+        }
+        if (iface !== systemd + ".Unit" && iface !== systemd + ".Service")
+            return;
         const relevant = iface === systemd + ".Unit" ? unitKeys : serviceKeys;
         const missing = relevant.filter(key => Array.isArray(invalidated) && invalidated.includes(key) && !(key in fields));
         if (!missing.length && !relevant.some(key => key in fields))
@@ -184,6 +278,10 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         publish(path, current);
     });
     const removed = bus.subscribe({ path: root, interface: manager, member: "UnitRemoved" }, (_p, _i, _s, [, path]) => {
+        // Inactive timers are routinely garbage collected. Loading them here would cause a loop.
+        const timer = typeof path === "string" && timers.get(path);
+        if (timer && !timer.reading && timer.value?.activeState === "active")
+            return refreshTimer(timer);
         const unit = typeof path === "string" && units.get(path);
         if (!active || !unit)
             return;
@@ -201,6 +299,8 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             return;
         active = false;
         pendingJobs.forEach(cancel => cancel());
+        for (const { id } of timers.values())
+            schedules?.update(id, undefined);
         for (const { id } of units.values()) {
             if (id)
                 update(id, "unknown");
@@ -225,6 +325,11 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             current.id = task.id;
             paths.set(task.id, object);
             update(task.id, current.value);
+            if (schedules) {
+                const entry = { id: task.id };
+                timers.set(object.replace(/_2eservice$/, "_2etimer"), entry);
+                return refreshTimer(entry);
+            }
         },
         async start(id: string, verify: (bus: cockpit.DBusClient) => Promise<void>) {
             const path = paths.get(id);
@@ -274,6 +379,8 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
             bus.removeEventListener("close", disconnected);
             changes.remove();
             removed.remove();
+            filesChanged?.remove();
+            reloading?.remove();
             // The underlying connection can be shared; don't call Manager.Unsubscribe.
             bus.close();
         },

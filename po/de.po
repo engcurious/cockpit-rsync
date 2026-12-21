@@ -21,6 +21,40 @@ msgstr "rsync"
 msgid "Status"
 msgstr "Status"
 
+#: src/tasks/task-list.tsx:235
+msgid "Next run"
+msgstr "Nächste Ausführung"
+
+#: src/tasks/schedule-format.ts:56
+msgid "Manual"
+msgstr "Manuell"
+
+#: src/tasks/schedule-format.ts:58
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+#: src/tasks/schedule-format.ts:68
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+#: src/tasks/schedule-format.ts:68
+msgid "Inactive"
+msgstr "Inaktiv"
+
+#: src/tasks/schedule-format.ts:72
+msgid "Elapsed"
+msgstr "Abgelaufen"
+
+#: src/tasks/schedule-format.ts:79
+msgid "Disabled (active)"
+msgstr "Deaktiviert (aktiv)"
+
+#: src/tasks/schedule-format.ts:84
+msgid "$0 schedule"
+msgid_plural "$0 schedules"
+msgstr[0] "$0 Zeitplan"
+msgstr[1] "$0 Zeitpläne"
+
 #: src/tasks/task-list.tsx:48
 msgid "Idle"
 msgstr "Inaktiv"

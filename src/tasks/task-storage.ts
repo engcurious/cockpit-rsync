@@ -3,7 +3,7 @@
 import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
-import { manager, properties, root, systemd } from "./task-execution.js";
+import { manager, properties, root, systemd, timestamp } from "./task-execution.js";
 import { isValidCreated, reconstructTask, serializeTask, serviceFilename, taskFormat, taskMarker, type Task } from "./tasks.js";
 import { matchesTimerCalendar, parseTimer, serializeTimer, timerName, type Schedule } from "./timers.js";
 
@@ -178,10 +178,6 @@ async function optionalTimerBoolean(bus: cockpit.DBusClient, object: string, tim
     return value.v;
 }
 
-function timestamp(value: unknown) {
-    return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
-}
-
 function requireNoJob(unit: Record<string, cockpit.Variant>) {
     const job = unit.Job?.v;
     if (!Array.isArray(job) || job[0] !== 0 || job[1] !== "/")
@@ -201,6 +197,8 @@ export async function timerObject(bus: cockpit.DBusClient, name: string, method:
         throw error;
     }
 }
+
+export type TaskTimer = Awaited<ReturnType<typeof inspectTimer>>;
 
 export async function inspectTimer(storage: TaskStorage, id: string, activation?: "before" | "after") {
     const file = await loadTimer(storage, id);
@@ -564,33 +562,35 @@ export async function writeService(storage: TaskStorage, id: string, tag: cockpi
     }
 }
 
-export async function listTasks(onVerified?: OnVerified): Promise<SaveTaskResult[]> {
-    const bus = cockpit.dbus(systemd, { bus: "session" });
-    try {
-        const storage = await taskStorage(bus);
-        const { directory, uid } = storage;
-        const [files] = await bus.call(root, manager, "ListUnitFilesByPatterns", [[], ["cockpit-rsync-*.service"]]);
-        const tasks: (SavedTask | UnverifiedTask)[] = [];
-        for (const [path] of files as [string, string][]) {
-            if (!path.startsWith(directory + "/"))
-                continue;
-            const match = serviceFilename.exec(path.slice(directory.length + 1));
-            if (!match)
-                continue;
-            if (!tasks.length)
-                await checkMetadata(directory, "dir", uid);
+export async function listTasks(onVerified?: OnVerified, storage?: TaskStorage): Promise<SaveTaskResult[]> {
+    if (!storage)
+        return withTaskStorage(context => listTasks(onVerified, context));
+    const { bus, directory, uid } = storage;
+    const [files] = await bus.call(root, manager, "ListUnitFilesByPatterns", [[], ["cockpit-rsync-*.service"]]);
+    const ids: string[] = [];
+    for (const [path] of files as [string, string][]) {
+        if (!path.startsWith(directory + "/"))
+            continue;
+        const match = serviceFilename.exec(path.slice(directory.length + 1));
+        if (match)
+            ids.push(match[1]);
+    }
+    if (ids.length)
+        await checkMetadata(directory, "dir", uid);
+
+    // Preserve manager order without serializing every service or opening unbounded file channels.
+    const tasks: SaveTaskResult[] = [];
+    for (let i = 0; i < ids.length; i += 8) {
+        tasks.push(...await Promise.all(ids.slice(i, i + 8).map(async id => {
             let snapshot;
             try {
-                snapshot = await readTask(storage, match[1]);
+                snapshot = await readTask(storage, id);
             } catch (error) {
-                tasks.push(unverified(match[1], error));
-                continue;
+                return unverified(id, error);
             }
-            tasks.push(snapshot.task);
-            onVerified?.(snapshot);
-        }
-        return tasks;
-    } finally {
-        bus.close();
+            await onVerified?.(snapshot);
+            return snapshot.task;
+        })));
     }
+    return tasks;
 }

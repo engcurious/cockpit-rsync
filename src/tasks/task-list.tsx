@@ -18,7 +18,6 @@ import { Popover } from '@patternfly/react-core/dist/esm/components/Popover/inde
 import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { Bullseye } from '@patternfly/react-core/dist/esm/layouts/Bullseye/index.js';
 import { Flex } from '@patternfly/react-core/dist/esm/layouts/Flex/index.js';
-import { Grid, GridItem } from '@patternfly/react-core/dist/esm/layouts/Grid/index.js';
 import { Stack } from '@patternfly/react-core/dist/esm/layouts/Stack/index.js';
 import { CheckCircleIcon } from '@patternfly/react-icons/dist/esm/icons/check-circle-icon.js';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon.js';
@@ -32,12 +31,13 @@ import { ActionsColumn } from '@patternfly/react-table';
 import cockpit from 'cockpit';
 import { ListingTable } from 'cockpit-components-table.jsx';
 import { useDialogs } from 'dialogs';
-import { dateTime } from 'timeformat';
+import { dateTime, formatter } from 'timeformat';
 
 import { Preview } from '../rsync/preview.js';
 import type { PreviewRequest } from '../rsync/rsync.js';
+import { describeSchedule, scheduleSummary } from './schedule-format.js';
 import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
-import { listTasks, verifyStart, type SavedTask, type SaveTaskResult, type UnverifiedTask } from './task-storage.js';
+import { inspectTimer, listTasks, taskStorage, verifyStart, type SavedTask, type SaveTaskResult, type TaskTimer, type UnverifiedTask } from './task-storage.js';
 
 const _ = cockpit.gettext;
 
@@ -84,25 +84,53 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     const dialogs = useDialogs();
     const [list, setList] = useState<Awaited<ReturnType<typeof listTasks>> | null>();
     const [statuses, setStatuses] = useState<Record<string, Status>>({});
+    const [timers, setTimers] = useState<Record<string, TaskTimer | undefined>>({});
+    const [generation, setGeneration] = useState(0);
+    const nextRun = React.useMemo(() => formatter({
+        year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    }), []);
     const execution = useRef<ReturnType<typeof monitorTasks>>();
     const [starting, setStarting] = useState<Record<string, boolean>>({});
     const [error, setError] = useState("");
 
     useEffect(() => {
         let active = true;
-        const monitor = monitorTasks(cockpit.dbus(systemd, { bus: "session" }), (id, value) =>
-            setStatuses(previous => ({ ...previous, [id]: value })));
+        const bus = cockpit.dbus(systemd, { bus: "session" });
+        const storage = taskStorage(bus);
+        const monitor = monitorTasks(bus, (id, value) => setStatuses(previous => ({ ...previous, [id]: value })), {
+            inspect: async id => inspectTimer(await storage, id),
+            update: (id, timer) => setTimers(previous => ({ ...previous, [id]: timer })),
+        });
         execution.current = monitor;
-        monitor.ready.then(() => active ? listTasks(monitor.verified) : null).then(
-            tasks => { if (active) setList(tasks); },
-            () => { if (active) setList(null); }
-        );
+        Promise.all([storage, monitor.ready])
+                .then(([context]) => active ? listTasks(monitor.verified, context) : null)
+                .then(
+                    tasks => { if (active) setList(tasks); },
+                    () => { if (active) setList(null); }
+                );
+
+        // A replacement user manager needs a fresh Subscribe and fresh unit snapshots.
+        let owner: string | null | undefined;
+        const ownerChanged = (_event: Event, name: string | null) => {
+            if (owner !== undefined && owner !== name) {
+                setStatuses({});
+                setTimers({});
+                setStarting({});
+                if (name) {
+                    setList(undefined);
+                    setGeneration(value => value + 1);
+                }
+            }
+            owner = name;
+        };
+        bus.addEventListener("owner", ownerChanged);
         return () => {
             active = false;
             execution.current = undefined;
+            bus.removeEventListener("owner", ownerChanged);
             monitor.close();
         };
-    }, []);
+    }, [generation]);
 
     if (list === undefined)
         return <Bullseye><Spinner aria-label={_("Loading tasks")} /></Bullseye>;
@@ -206,54 +234,64 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                 <ListingTable
                     aria-label={_("Tasks")}
                     variant="compact"
-                    showHeader={false}
-                    gridBreakPoint=""
-                    columns={[_("Tasks")]}
-                    rows={list.map((task, index) => ({
-                        props: { key: task.id },
-                        columns: [
-                            <Grid key={task.id} className="task-summary">
-                                <GridItem span={12} sm={4} md={5} lg={6} xl={7}>
-                                    {"error" in task
+                    gridBreakPoint="grid-lg"
+                    columns={[_("Name"), _("Status"), _("Schedule"), _("Next run"), { title: "", props: { "aria-label": _("Actions") } }]}
+                    rows={list.map((task, index) => {
+                        const timer = timers[task.id];
+                        const { label, next, severity } = scheduleSummary(timer);
+                        const unsupported = "error" in task;
+                        return {
+                            props: { key: task.id },
+                            columns: [
+                                <div key="name" className="task-summary">
+                                    {unsupported
                                         ? <TaskProblem task={task} />
-                                        : <strong id={`simple-node${index}`}>{task.name}</strong>}
-                                </GridItem>
-                                <GridItem span={12} sm={3} lg={2}>
-                                    <span className="pf-v6-screen-reader">{_("Status")}: </span>
-                                    {"error" in task
-                                        ? <span role="img" aria-label={_("Not available")}>&mdash;</span>
-                                        : <TaskStatus value={statuses[task.id]} />}
-                                </GridItem>
-                                {!("error" in task) &&
-                                <>
-                                    <GridItem span={12} sm={5} md={4} xl={3}>{actions(task)}</GridItem>
-                                    <GridItem span={12}>
-                                        <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
-                                            <DescriptionListGroup>
-                                                <DescriptionListTerm>{_("Source")}</DescriptionListTerm>
-                                                <DescriptionListDescription>{task.sources.join("\n")}</DescriptionListDescription>
-                                            </DescriptionListGroup>
-                                            <DescriptionListGroup>
-                                                <DescriptionListTerm>{_("Destination")}</DescriptionListTerm>
-                                                <DescriptionListDescription>{task.destination}</DescriptionListDescription>
-                                            </DescriptionListGroup>
-                                        </DescriptionList>
-                                    </GridItem>
-                                </>}
-                            </Grid>
-                        ],
-                        expandedContent: !("error" in task) &&
-                            <div className="task-details">
-                                <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
-                                    <DescriptionListGroup>
-                                        <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
-                                        <DescriptionListDescription>
-                                            <time dateTime={task.created}>{dateTime(new Date(task.created))}</time>
-                                        </DescriptionListDescription>
-                                    </DescriptionListGroup>
-                                </DescriptionList>
-                            </div>
-                    }))}
+                                        : (
+                                            <>
+                                                <strong id={`simple-node${index}`}>{task.name}</strong>
+                                                <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
+                                                    <DescriptionListGroup>
+                                                        <DescriptionListTerm>{_("Source")}</DescriptionListTerm>
+                                                        <DescriptionListDescription>{task.sources.join("\n")}</DescriptionListDescription>
+                                                    </DescriptionListGroup>
+                                                    <DescriptionListGroup>
+                                                        <DescriptionListTerm>{_("Destination")}</DescriptionListTerm>
+                                                        <DescriptionListDescription>{task.destination}</DescriptionListDescription>
+                                                    </DescriptionListGroup>
+                                                </DescriptionList>
+                                            </>
+                                        )}
+                                </div>,
+                                unsupported
+                                    ? <span key="status" role="img" aria-label={_("Not available")}>&mdash;</span>
+                                    : <TaskStatus key="status" value={statuses[task.id]} />,
+                                severity && !unsupported
+                                    ? <span key="schedule"><Icon status={severity}>{severity === "danger" ? <ExclamationCircleIcon /> : <ExclamationTriangleIcon />}</Icon> {label}</span>
+                                    : label,
+                                next ? <time key="next" dateTime={next.toISOString()}>{nextRun.format(next)}</time> : "—",
+                                unsupported ? "" : actions(task),
+                            ],
+                            expandedContent: !unsupported &&
+                                <div className="task-details">
+                                    <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
+                                        <DescriptionListGroup>
+                                            <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
+                                            <DescriptionListDescription>
+                                                <time dateTime={task.created}>{dateTime(new Date(task.created))}</time>
+                                            </DescriptionListDescription>
+                                        </DescriptionListGroup>
+                                        {timer &&
+                                        <DescriptionListGroup>
+                                            <DescriptionListTerm>{_("Schedule")}</DescriptionListTerm>
+                                            <DescriptionListDescription>
+                                                {timer.rules.map((rule, i) => <div key={i}>{describeSchedule(rule)}</div>)}
+                                                <div>{_("Times use the server’s local time zone.")}</div>
+                                            </DescriptionListDescription>
+                                        </DescriptionListGroup>}
+                                    </DescriptionList>
+                                </div>
+                        };
+                    })}
                 />}
             </Card>
         </Stack>
