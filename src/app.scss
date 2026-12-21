@@ -19,12 +19,3 @@
   color: var(--pf-t--global--text--color--subtle);
   font-size: var(--pf-t--global--font--size--body--sm);
 }
-
-.task-details {
-  // The expanded cell spans the compact toggle and the summary cell.
-  --toggle-size: calc(1lh + 2 * var(--pf-t--global--spacer--action--horizontal--plain--compact));
-
-  padding-inline: var(--pf-v6-c-table--cell--first-last-child--PaddingInline);
-  padding-block-end: var(--pf-t--global--spacer--sm);
-  margin-inline-start: calc(var(--toggle-size) + var(--pf-v6-c-table__toggle--PaddingInlineEnd) + var(--pf-v6-c-table--cell--PaddingInlineStart));
-}

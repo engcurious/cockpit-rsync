@@ -239,7 +239,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                     variant="compact"
                     gridBreakPoint="grid-lg"
                     columns={[_("Name"), _("Status"), _("Next run"), { title: "", props: { "aria-label": _("Actions") } }]}
-                    rows={list.map((task, index) => {
+                    rows={list.map(task => {
                         const timer = timers[task.id];
                         const { label, next, severity } = scheduleSummary(timer);
                         const deadline = next && <time key="next" dateTime={next.toISOString()}>{serverTime?.timestamp.format(next) ?? "…"}</time>;
@@ -252,7 +252,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                         ? <TaskProblem task={task} />
                                         : (
                                             <>
-                                                <strong id={`simple-node${index}`}>{task.name}</strong>
+                                                <strong>{task.name}</strong>
                                                 <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
                                                     <DescriptionListGroup>
                                                         <DescriptionListTerm>{_("Source")}</DescriptionListTerm>
@@ -262,6 +262,20 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                                         <DescriptionListTerm>{_("Destination")}</DescriptionListTerm>
                                                         <DescriptionListDescription>{task.destination}</DescriptionListDescription>
                                                     </DescriptionListGroup>
+                                                    <DescriptionListGroup>
+                                                        <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
+                                                        <DescriptionListDescription>
+                                                            <time dateTime={task.created}>{serverTime?.timestamp.format(new Date(task.created)) ?? "…"}</time>
+                                                        </DescriptionListDescription>
+                                                    </DescriptionListGroup>
+                                                    {timer &&
+                                                    <DescriptionListGroup>
+                                                        <DescriptionListTerm>{_("Schedule")}</DescriptionListTerm>
+                                                        <DescriptionListDescription>
+                                                            {timer.rules.map((rule, i) => <div key={i}>{describeSchedule(rule)}</div>)}
+                                                            <div>{scheduleZone(serverTime?.zone)}</div>
+                                                        </DescriptionListDescription>
+                                                    </DescriptionListGroup>}
                                                 </DescriptionList>
                                             </>
                                         )}
@@ -280,25 +294,6 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                                 // Let actions use the empty label's space in the responsive grid.
                                 unsupported ? "" : { title: actions(task), props: { className: "pf-v6-u-display-table-cell" } },
                             ],
-                            expandedContent: !unsupported &&
-                                <div className="task-details">
-                                    <DescriptionList isCompact orientation={{ sm: "horizontal" }} className="task-metadata">
-                                        <DescriptionListGroup>
-                                            <DescriptionListTerm>{_("Created")}</DescriptionListTerm>
-                                            <DescriptionListDescription>
-                                                <time dateTime={task.created}>{serverTime?.timestamp.format(new Date(task.created)) ?? "…"}</time>
-                                            </DescriptionListDescription>
-                                        </DescriptionListGroup>
-                                        {timer &&
-                                        <DescriptionListGroup>
-                                            <DescriptionListTerm>{_("Schedule")}</DescriptionListTerm>
-                                            <DescriptionListDescription>
-                                                {timer.rules.map((rule, i) => <div key={i}>{describeSchedule(rule)}</div>)}
-                                                <div>{scheduleZone(serverTime?.zone)}</div>
-                                            </DescriptionListDescription>
-                                        </DescriptionListGroup>}
-                                    </DescriptionList>
-                                </div>
                         };
                     })}
                 />}

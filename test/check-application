@@ -598,8 +598,10 @@ class TestApplication(testlib.MachineCase):
         b.wait_visible(f"{run}:enabled")
         menu_right = f"ph_find({json.dumps(menu)}).getBoundingClientRect().right"
         right = b.eval_js(menu_right)
-        b.click(f"{row} tr:first-child td:first-child button")
-        details = f"{row} tr:last-child dl > :last-child"
+        b.wait_count(f"{row} tr", 1)
+        b.wait_count(f"{row} td", 4)
+        b.wait_visible(f'{row} td[data-label="Name"] time')
+        details = f'{row} td[data-label="Name"] dl > :last-child'
         b.wait_text(f"{details} dt", "Schedule")
         b.wait_in_text(f"{details} dd", "Every Monday and Thursday at 2:00 AM.")
         b.wait_in_text(f"{details} dd", "Every day at 9:30 PM.")
@@ -644,6 +646,7 @@ class TestApplication(testlib.MachineCase):
         items = "[role=menu] [role=menuitem]"
 
         def check_busy_menu():
+            b.wait_visible(f"{details} dt")
             self.assertAlmostEqual(b.eval_js(menu_right), right, delta=1)
             b.focus(menu)
             b.key("Enter")
@@ -669,7 +672,13 @@ class TestApplication(testlib.MachineCase):
         signal("Unit", "service", ActiveState="deactivating", SubState="stop")
         b.wait_visible(f"{stop}:disabled")
         check_busy_menu()
+        signal("Unit", "service", ActiveState="failed", SubState="failed")
+        b.wait_in_text(f'{row} td[data-label="Status"]', "Failed")
+        b.wait_visible(f"{details} dt")
+        signal("Service", "service", Result="success", ExecMainCode=1, ExecMainStatus=0)
         signal("Unit", "service", ActiveState="inactive", SubState="dead")
+        b.wait_in_text(f'{row} td[data-label="Status"]', "Completed")
+        b.wait_visible(f"{details} dt")
         b.wait_visible(f"{run}:enabled")
         b.click(menu)
         b.wait_count(f"{items}:enabled", 2)
@@ -831,12 +840,17 @@ class TestApplication(testlib.MachineCase):
         b.wait_not_present(f'{rows} td[data-label="Schedule"]')
         b.wait_in_text(f"{table} thead", "Next run")
         b.wait_text(f'{rows} td[data-label="Next run"]', "—")
-        toggle = f"{rows} tr:first-child td:first-child button"
-        b.wait_attr(toggle, "aria-expanded", "false")
-        b.wait_text(f"{rows} tr:first-child dl > :first-child dt", "Source")
-        b.wait_text(f"{rows} tr:first-child dl > :first-child dd", f"{root}/first/\n{root}/second")
-        b.wait_text(f"{rows} tr:first-child dl > :last-child dt", "Destination")
-        b.wait_text(f"{rows} tr:first-child dl > :last-child dd", f"{root}/dest/")
+        b.wait_count(f"{table} thead th", 4)
+        b.wait_count(f"{rows} tr", 1)
+        b.wait_count(f"{rows} td", 4)
+        name_cell = f'{rows} td[data-label="Name"]'
+        b.wait_visible(f"{name_cell}:first-child strong")
+        b.wait_not_present(f"{name_cell} button")
+        b.wait_text(f"{name_cell} dl > :first-child dt", "Source")
+        b.wait_text(f"{name_cell} dl > :first-child dd", f"{root}/first/\n{root}/second")
+        b.wait_text(f"{name_cell} dl > :nth-child(2) dt", "Destination")
+        b.wait_text(f"{name_cell} dl > :nth-child(2) dd", f"{root}/dest/")
+        b.wait_text(f"{name_cell} dl > :last-child dt", "Created")
         files = m.execute(f"ls {directory}/cockpit-rsync-*.service").splitlines()
         self.assertEqual(len(files), 1)
         expected = f'ExecStart=:/usr/bin/rsync --recursive --links -- "{root}/first/" "{root}/second" "{root}/dest/"'
@@ -844,21 +858,18 @@ class TestApplication(testlib.MachineCase):
         self.assertIn(expected, content)
         created = content.splitlines()[1].removeprefix("# Created: ")
         self.assertRegex(created, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        b.focus(toggle)
-        b.key("Enter")
-        b.wait_attr(toggle, "aria-expanded", "true")
-        b.wait_text(f"{rows} tr:last-child dt", "Created")
-        cell = f"{rows} time"
-        b.wait_attr(cell, "datetime", created)
-        b.wait_text(cell, self.timestamp(created, self.server_zone()))
+        created_time = f"{name_cell} time"
+        b.wait_attr(created_time, "datetime", created)
+        b.wait_text(created_time, self.timestamp(created, self.server_zone()))
 
         b.click("#app button:contains('Create task')")
         b.set_input_text("#task-name", "Recovered")
         long_source = f"{root}/My  Photos 旅行 " + "x" * 160
-        m.execute(f"mkdir '{long_source}'")
-        self.addCleanup(m.execute, f"rmdir '{long_source}'")
+        long_destination = f"{root}/dest/" + "y" * 160
+        m.execute(f"mkdir '{long_source}' '{long_destination}'")
+        self.addCleanup(m.execute, f"rmdir '{long_source}' '{long_destination}'")
         b.set_input_text("#task-source-0", long_source)
-        b.set_input_text("#task-destination", f"{root}/dest")
+        b.set_input_text("#task-destination", long_destination)
         fail_verification = """persistent => {
             const dbus = cockpit.dbus;
             let unit;
@@ -885,12 +896,16 @@ class TestApplication(testlib.MachineCase):
         self.assertNotIn("could not be verified", b.text("#app"))
         b.wait_not_present(submit)
         b.wait_count(rows, 2)
-        source = f"{rows} dd:contains('Photos')"
+        recovered = f'{rows}:has(button[aria-label="Actions for Recovered"]) dl'
+        source = f"{recovered} > :first-child dd"
         self.assertEqual(b.eval_js(f"ph_find({json.dumps(source)}).innerText"), long_source)
-        self.assertTrue(b.eval_js("document.querySelector('table').scrollWidth <= document.documentElement.clientWidth"))
+        b.wait_text(f"{recovered} > :nth-child(2) dd", long_destination)
+        b.wait_count(f"{rows} tr", 2)
+        b.wait_count(created_time, 2)
         b.wait_count(f'{rows} button[aria-label^="Actions for"]', 2)
         for layout in ("mobile", "dark", "desktop"):
             b.set_layout(layout)
+            b.wait_js_cond("document.querySelector('table').scrollWidth <= document.documentElement.clientWidth")
             b.wait_js_cond("""ph_select('#app table button[aria-label^="Actions for"]').every(toggle => {
                 const cell = toggle.closest('td');
                 const right = cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight);
@@ -898,16 +913,10 @@ class TestApplication(testlib.MachineCase):
                 const run = cell.querySelector('button').getBoundingClientRect();
                 return Math.abs(menu.right - right) < 1 && run.right < menu.left;
             })""")
-        for name in ("Daily backup", "Recovered"):
-            b.click(f'{rows}:has(button[aria-label="Actions for {name}"]) td:first-child button')
-        b.wait_count(f'{toggle}[aria-expanded="true"]', 2)
-        b.key("Space")
-        b.wait_count(f'{toggle}[aria-expanded="true"]', 1)
-        b.wait_visible(f'{rows}:has(button[aria-label="Actions for Daily backup"]) time')
         b.reload()
         b.enter_page("/rsync")
         b.wait_count(rows, 2)
-        b.wait_count(f'{toggle}[aria-expanded="false"]', 2)
+        b.wait_count(created_time, 2)
         self.assertNotIn("could not be verified", b.text("#app"))
 
         if connections_enabled:
@@ -924,7 +933,7 @@ class TestApplication(testlib.MachineCase):
         else:
             b.click("#app form button:contains('Cancel')")
         b.wait_count(rows, 3)
-        b.wait_count(toggle, 2)
+        b.wait_count(created_time, 2)
         b.wait_count(f'{rows} button[aria-label^="Actions for"]', 2)
         b.click(f'{rows} button[aria-label="Unsupported configuration: Daily backup"]')
         b.wait_in_text("[role=dialog]", f"cockpit-rsync-{identifier}.service")
@@ -1019,7 +1028,7 @@ class TestApplication(testlib.MachineCase):
             b.click(f"{dialog} button:contains('Close')")
             b.wait_not_present(dialog)
             b.wait_visible(f'#app button[aria-label="Actions for {name}"]:focus')
-            b.wait_count('#app table[aria-label="Tasks"] tbody td:first-child button[aria-expanded=false]', 2)
+            b.wait_count('#app table[aria-label="Tasks"] td[data-label="Name"] time', 2)
         self.assertEqual(m.execute(f"ls -A {root}/dest"), "")
         m.execute(f"rmdir {root}/second")
         preview("Second")
