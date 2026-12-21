@@ -981,6 +981,10 @@ QUnit.module("task storage", hooks => {
                 if (operations.at(-1) === "StartUnit")
                     state.finalCalls.push([method, ...args]);
                 if (method === "LoadUnit") {
+                    if (args[0] === service && !files.has(dir + "/" + service)) {
+                        state.checkedMissing = true;
+                        throw Object.assign(new Error("Missing"), { name: systemd + ".NoSuchUnit" });
+                    }
                     if (args[0] === service) return [service];
                     assert.deepEqual(args, [name]);
                     // GetUnit only looks up an object. LoadUnit can populate the manager's cache.
@@ -1135,7 +1139,251 @@ QUnit.module("task storage", hooks => {
             cockpit.file = open;
             assert.strictEqual(signals.size, 0);
             assert.strictEqual(state.closeHandlers.size, 0);
-            assert.strictEqual(files.get(dir + "/" + service), serializeTask(loaded, created));
+            assert.strictEqual(files.get(dir + "/" + service), state.deleted ? undefined : serializeTask(loaded, created));
+        });
+
+        QUnit.module("task deletion", hooks => {
+            let unit, tag;
+            const inspect = () => storage.inspectTimer(units, saved.id);
+            const erase = timer => storage.deleteTask(units, saved, tag, timer);
+
+            hooks.beforeEach(assert => {
+                unit = dir + "/" + service;
+                tag = tags.get(unit);
+                cockpit.file = file => ({
+                    ...open(file),
+                    replace(content, expected) {
+                        assert.strictEqual(content, null);
+                        assert.strictEqual(expected, file === unit ? tag : "original");
+                        assert.false(state.active);
+                        assert.false(state.enabled);
+                        if (file === unit) {
+                            assert.false(files.has(path));
+                            operations.push("service");
+                            if (state.conflict) tags.set(unit, "external");
+                        } else {
+                            assert.strictEqual(file, path);
+                            operations.push("timer");
+                        }
+                        if (state.denied === file)
+                            throw Object.assign(new Error("Permission denied"), { problem: "access-denied" });
+                        const reply = open(file).replace(content, expected);
+                        if (state.lost === file)
+                            throw new Error("Reply lost");
+                        return reply;
+                    },
+                });
+            });
+
+            QUnit.test("manual deletion preserves other tasks and all data", async assert => {
+                const other = dir + "/cockpit-rsync-" + crypto.randomUUID() + ".service";
+                files.set(other, serializeTask(edited, created));
+                for (const folder of [...saved.sources, saved.destination]) {
+                    files.set(folder, null);
+                    files.set(folder + "/data", "unchanged");
+                }
+                const expected = new Map(files);
+                expected.delete(unit);
+                await erase(null);
+                state.deleted = true;
+                assert.deepEqual(operations, ["service", "Reload"]);
+                assert.deepEqual([...files], [...expected]);
+                assert.true(state.checkedMissing);
+            });
+
+            for (const enabled of [true, false]) {
+                for (const active of [true, false]) {
+                    QUnit.test(`scheduled deletion (enabled=${enabled}, active=${active}) cleans only the timer before the service`, async assert => {
+                        existing(enabled, active);
+                        await erase(await inspect());
+                        state.deleted = true;
+                        assert.deepEqual(operations, [
+                            ...(active ? ["Subscribe", "StopUnit"] : []), "CleanUnit", ...(enabled ? ["DisableUnitFiles"] : []),
+                            "Reload", "timer", "Reload", "service", "Reload",
+                        ]);
+                        assert.false(state.stamp);
+                        assert.false(files.has(link));
+                        assert.false(files.has(path));
+                        assert.true(state.checkedMissing);
+                    });
+                }
+            }
+
+            QUnit.test("running, transitioning, failed or unverified service and pending jobs block all writes", async assert => {
+                existing();
+                const timer = await inspect();
+                for (const status of ["active", "activating", "deactivating", "reloading", "failed"]) {
+                    activeState = status;
+                    await assert.rejects(erase(timer), hasProblem("task-busy"));
+                }
+                activeState = "inactive";
+                for (const job of [[1, "/job"], [0, "/job"], undefined]) {
+                    state.job = job;
+                    await assert.rejects(erase(timer), hasProblem("task-busy"));
+                }
+                state.job = [0, "/"];
+                state.timerJob = [2, "/pending"];
+                await assert.rejects(erase(timer), hasProblem("task-busy"));
+                assert.deepEqual(operations, []);
+            });
+
+            QUnit.test("reject unsupported files, unsafe metadata and changed service tags before touching the timer", async assert => {
+                existing();
+                const timer = await inspect();
+                for (const info of [{ uid: 0 }, { type: "lnk" }, { mode: 0o666 }]) {
+                    metadata.set(unit, info);
+                    await assert.rejects(erase(timer), hasProblem("unsupported-task"));
+                }
+                metadata.clear();
+                overrides = ["/etc/systemd/user/custom.conf"];
+                await assert.rejects(erase(timer), hasProblem("unsupported-task"));
+                overrides = [];
+                tags.set(unit, "external");
+                await assert.rejects(erase(timer), hasProblem("change-conflict"));
+                assert.deepEqual(operations, []);
+            });
+
+            QUnit.test("reject unexpected timers, dangling links, missing schedules and external changes", async assert => {
+                setEnabled(true);
+                await assert.rejects(erase(null));
+                existing();
+                state.loaded = false;
+                const timer = await inspect();
+                await assert.rejects(erase(null));
+                tags.set(path, "external");
+                await assert.rejects(erase(timer), hasProblem("change-conflict"));
+                tags.set(path, timer.tag);
+                metadata.set(path, { type: "lnk" });
+                await assert.rejects(erase(timer));
+                metadata.delete(path);
+                files.delete(path);
+                state.loaded = false;
+                state.active = false;
+                setEnabled(false);
+                await assert.rejects(erase(timer), hasProblem("change-conflict"));
+                assert.deepEqual(operations, []);
+            });
+
+            QUnit.test("a newly published timer during manual service verification blocks deletion", async assert => {
+                afterCall("GetUnitFileLinks", () => existing(false));
+                await assert.rejects(erase(null), hasProblem("change-conflict"));
+                assert.deepEqual(operations, []);
+                assert.true(files.has(path));
+            });
+
+            QUnit.test("reject a changed schedule state and a timer which disappears during removal", async assert => {
+                existing();
+                const timer = await inspect();
+                setEnabled(false);
+                await assert.rejects(erase(timer), hasProblem("change-conflict"));
+                assert.deepEqual(operations, []);
+                setEnabled(true);
+                afterCall("DisableUnitFiles", () => files.delete(path));
+                await assert.rejects(erase(timer), hasProblem("change-conflict"));
+                assert.false(operations.includes("service"));
+            });
+
+            QUnit.test("recheck the original service after the schedule was removed", async assert => {
+                existing(false);
+                afterCall("Reload", () => afterCall("Reload", () => tags.set(unit, "external")));
+                await assert.rejects(erase(await inspect()), error => error.scheduleRemoved && error.problem === "change-conflict");
+                assert.false(files.has(path));
+                assert.false(operations.includes("service"));
+            });
+
+            QUnit.test("a pending start excludes deletion even before the systemd job exists", async assert => {
+                const monitor = monitorTasks({ ...units.bus, subscribe: () => ({ remove() {} }) }, () => {});
+                await monitor.ready;
+                monitor.verified({ task: saved, object: service, unit: { ActiveState: { v: "inactive" } }, service: {} });
+                const pending = Promise.withResolvers();
+                const start = monitor.start(saved.id, () => pending.promise);
+                await assert.rejects(erase(null), hasProblem("task-busy"));
+                pending.reject(new Error("Cancelled verification"));
+                await assert.rejects(start);
+                monitor.close();
+                assert.deepEqual(operations, ["Subscribe"]);
+            });
+
+            QUnit.test("one lock covers schedule removal, service deletion and competing edits", async assert => {
+                existing();
+                const timer = await inspect();
+                const first = erase(timer);
+                await assert.rejects(erase(timer), hasProblem("task-busy"));
+                await assert.rejects(remove(timer.tag), hasProblem("task-busy"));
+                await assert.rejects(storage.saveService(units, edited, saved.id, tag), hasProblem("task-busy"));
+                await first;
+                state.deleted = true;
+                assert.strictEqual(operations.filter(op => op === "service").length, 1);
+            });
+
+            QUnit.test("a service starting during schedule removal is never stopped or deleted", async assert => {
+                existing();
+                state.serviceStarted = true;
+                await assert.rejects(erase(await inspect()), hasProblem("task-busy"));
+                assert.deepEqual(operations, ["Subscribe", "StopUnit"]);
+                assert.true(files.has(path));
+            });
+
+            QUnit.test("failed timer removal preserves the service and reports the observed state", async assert => {
+                existing();
+                state.denied = path;
+                await assert.rejects(erase(await inspect()), error => {
+                    assert.ok(storage.deleteError(saved.name, error).includes("The timer is disabled."));
+                    return error.progress.step === "remove";
+                });
+                assert.true(files.has(path));
+                assert.false(operations.includes("service"));
+            });
+
+            QUnit.test("lost timer removal reply never proceeds to service deletion", async assert => {
+                existing(false);
+                state.lost = path;
+                await assert.rejects(erase(await inspect()), error => error.progress.removed === null && error.progress.fileTag === null);
+                assert.false(files.has(path));
+                assert.false(operations.includes("service"));
+            });
+
+            QUnit.test("service tag conflict after schedule removal leaves the new service intact", async assert => {
+                existing();
+                state.conflict = true;
+                await assert.rejects(erase(await inspect()), error => {
+                    assert.ok(storage.deleteError(saved.name, error).startsWith("The schedule was removed."));
+                    return error.scheduleRemoved && error.serviceMissing === false;
+                });
+                assert.strictEqual(tags.get(unit), "external");
+                assert.false(files.has(path));
+                assert.strictEqual(operations.at(-1), "service");
+            });
+
+            QUnit.test("a remaining systemd service prevents success even when the file is gone", async assert => {
+                const call = units.bus.call;
+                const object = root + "/unit/remaining";
+                units.bus.call = async (target, iface, method, args) => {
+                    if (method === "LoadUnit" && args[0] === service && !files.has(unit))
+                        return [object];
+                    if (method === "GetAll" && target === object)
+                        return call(service, iface, method, args);
+                    return call(target, iface, method, args);
+                };
+                await assert.rejects(erase(null), error => error.serviceMissing && error.problem === "change-conflict");
+                state.deleted = true;
+                assert.deepEqual(operations, ["service", "Reload"]);
+            });
+
+            for (const failure of ["lost reply", "reload", "reappeared"]) {
+                QUnit.test(`service deletion with ${failure} verifies disk state without retrying`, async assert => {
+                    if (failure === "lost reply") state.lost = unit;
+                    if (failure === "reload") state.fail = "Reload";
+                    if (failure === "reappeared") afterCall("Reload", () => files.set(unit, serializeTask(task, created)));
+                    state.deleted = failure !== "reappeared";
+                    await assert.rejects(erase(null), error => {
+                        const message = storage.deleteError(saved.name, error);
+                        assert.strictEqual(message.includes("The service file is gone"), state.deleted);
+                        return error.serviceMissing === state.deleted;
+                    });
+                    assert.strictEqual(operations.filter(op => op === "service").length, 1);
+                });
+            }
         });
 
         QUnit.module("task forms", hooks => {

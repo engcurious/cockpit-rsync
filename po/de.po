@@ -1116,3 +1116,47 @@ msgstr "Diese Cockpit-Erweiterung bietet eine Seite für rsync. Dateisynchronisi
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:15
 msgid "engcurious"
 msgstr "engcurious"
+
+#: src/tasks/task-list.tsx
+msgid "Delete task?"
+msgstr "Aufgabe löschen?"
+
+#: src/tasks/task-list.tsx
+msgid "This will permanently delete the task “$0” and its schedule."
+msgstr "Die Aufgabe „$0“ und ihr Zeitplan werden dauerhaft gelöscht."
+
+#: src/tasks/task-list.tsx
+msgid "This will permanently delete the task “$0”."
+msgstr "Die Aufgabe „$0“ wird dauerhaft gelöscht."
+
+#: src/tasks/task-list.tsx
+msgid "Source and destination files will remain unchanged."
+msgstr "Quell- und Zieldateien bleiben unverändert."
+
+#: src/tasks/task-list.tsx
+msgid "Deleting task"
+msgstr "Aufgabe wird gelöscht"
+
+#: src/tasks/task-list.tsx
+msgid "Task $0 deleted."
+msgstr "Aufgabe $0 wurde gelöscht."
+
+#: src/tasks/task-save.ts
+msgid "The schedule was removed."
+msgstr "Der Zeitplan wurde entfernt."
+
+#: src/tasks/task-save.ts
+msgid "Could not confirm task deletion. Check the service file and reload the systemd user manager."
+msgstr "Das Löschen der Aufgabe konnte nicht bestätigt werden. Überprüfen Sie die Dienstdatei und laden Sie den systemd-Benutzermanager neu."
+
+#: src/tasks/task-save.ts
+msgid "Wait for the task and any pending jobs to finish before deleting it."
+msgstr "Warten Sie, bis die Aufgabe und alle ausstehenden Aufträge abgeschlossen sind, bevor Sie die Aufgabe löschen."
+
+#: src/tasks/task-save.ts
+msgid "Could not delete task $0. Check the service file permissions and your systemd user session."
+msgstr "Die Aufgabe $0 konnte nicht gelöscht werden. Überprüfen Sie die Berechtigungen der Dienstdatei und Ihre systemd-Benutzersitzung."
+
+#: src/tasks/task-save.ts
+msgid "The service file is gone, but deletion could not be verified. Check the systemd user manager."
+msgstr "Die Dienstdatei ist nicht mehr vorhanden, aber das Löschen konnte nicht bestätigt werden. Überprüfen Sie den systemd-Benutzermanager."

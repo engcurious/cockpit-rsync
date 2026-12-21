@@ -2,14 +2,13 @@
 
 import type cockpit from "cockpit";
 
-import { manager, root, subscribeManager, unitJob } from "./task-execution.js";
+import { manager, root, subscribeManager, unitJob, withTaskChange } from "./task-execution.js";
 import {
-    checkId, checkTag, checkTimerLinks, createTimer, errorMessage, inspectTimer, loadTimer, removeTimer,
-    type SavedTask, taskError, type TaskStorage, timerConfiguration, timerNeedsReload, timerObject, updateTimer, verifyScheduleTask, writeService,
+    checkId, checkTag, checkTimerLinks, createTimer, errorMessage, inspectTimer, loadTimer, removeService, removeTimer, requireNoTimer,
+    type SavedTask, taskError, type TaskStorage, timerConfiguration, timerNeedsReload, unitObject, updateTimer, verifyScheduleTask, writeService,
 } from "./task-storage.js";
 import { parseTimer, type Schedule, timerName } from "./timers.js";
 
-const changingTimers = new Set<string>();
 type Timer = NonNullable<Awaited<ReturnType<typeof inspectTimer>>>;
 type ScheduleState = "disabled" | "enabled" | "active";
 
@@ -38,7 +37,7 @@ interface ServiceEdit {
 type ScheduleChange =
     | { kind: "create"; rules: readonly Schedule[] }
     | { kind: "replace"; tag: cockpit.FileTag; rules: readonly Schedule[]; recovery?: ScheduleRecovery }
-    | { kind: "remove"; tag: cockpit.FileTag };
+    | { kind: "remove"; tag: cockpit.FileTag; expected?: Timer };
 
 // A null outcome means a request was sent but its result is uncertain.
 export interface ScheduleProgress {
@@ -53,6 +52,15 @@ export interface ScheduleProgress {
     recovery?: ScheduleRecovery;
     observed?: Timer | null;
     fileTag?: cockpit.FileTag | null;
+}
+
+export function canRemoveTimer(timer: Timer) {
+    if (timer.unitFileState !== "enabled" && timer.unitFileState !== "disabled")
+        return false;
+    if (timer.activeState === "inactive")
+        return timer.subState === "dead";
+    return timer.activeState === "active" && (timer.subState === "running" || timer.subState === "elapsed" ||
+        (timer.subState === "waiting" && timer.nextElapseUSecRealtime !== null));
 }
 
 function checkActive(timer: Timer) {
@@ -127,7 +135,7 @@ async function unloadTimer(storage: TaskStorage, id: string, current: Timer, ver
         progress.recovery.expected = "disabled";
     await verifyService();
     progress.step = "verify-unloaded";
-    if (await timerObject(bus, name, "GetUnit"))
+    if (await unitObject(bus, name, "GetUnit"))
         throw taskError("task-busy", "Timer is still loaded. Cannot rule out retained trigger history");
 }
 
@@ -221,13 +229,14 @@ async function startTimer(bus: cockpit.DBusClient, name: string, intent: Schedul
 function changeSchedule(storage: TaskStorage, task: SavedTask, change: Extract<ScheduleChange, { kind: "remove" }>, edit?: ServiceEdit): Promise<null>;
 function changeSchedule(storage: TaskStorage, task: SavedTask, change: Exclude<ScheduleChange, { kind: "remove" }>, edit?: ServiceEdit): Promise<Timer>;
 async function changeSchedule(storage: TaskStorage, task: SavedTask, change: ScheduleChange, edit?: ServiceEdit) {
+    return withTaskChange(task.id, () => applySchedule(storage, task, change, edit));
+}
+
+async function applySchedule(storage: TaskStorage, task: SavedTask, change: ScheduleChange, edit?: ServiceEdit) {
     const { id } = task;
     checkId(id);
     if (change.kind !== "create")
         checkTag(change.tag);
-    if (changingTimers.has(id))
-        throw taskError("task-busy", "Timer change already in progress");
-    changingTimers.add(id);
     const { bus } = storage;
     const progress: ScheduleProgress = { step: "preflight", published: false, enabled: change.kind === "create" ? false : null };
     try {
@@ -267,6 +276,9 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
                 throw taskError("change-conflict", "Timer already exists");
             if (current.tag !== change.tag)
                 throw taskError("change-conflict", "Timer changed since it was opened");
+            if (change.kind === "remove" && change.expected &&
+                (!canRemoveTimer(current) || current.unitFileState !== change.expected.unitFileState || current.activeState !== change.expected.activeState))
+                throw taskError("change-conflict", "Timer state changed since it was opened");
             const enabled = current.unitFileState === "enabled";
             const active = current.activeState === "active";
             if ((!enabled && current.unitFileState !== "disabled") ||
@@ -313,13 +325,15 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
             if (change.kind === "remove") {
                 progress.step = "remove";
                 progress.removed = null;
-                await removeTimer(storage, id, change.tag);
+                const removed = await removeTimer(storage, id, change.tag);
+                if (!removed && change.expected)
+                    throw taskError("change-conflict", "Timer disappeared during removal");
                 progress.removed = true;
                 progress.step = "verify-removed";
                 await bus.call(root, manager, "Reload", []);
                 if (await inspectTimer(storage, id, "after"))
                     throw taskError("change-conflict", "Timer still exists after removal");
-                await checkTimerLinks(storage, name, false);
+                await checkTimerLinks(storage, name, change.expected ? "absent" : false);
                 return null;
             }
         }
@@ -361,8 +375,6 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
                 delete progress.recovery;
         }
         throw Object.assign(failure, { progress });
-    } finally {
-        changingTimers.delete(id);
     }
 }
 
@@ -376,6 +388,25 @@ export function replaceSchedule(storage: TaskStorage, task: SavedTask, tag: cock
 
 export function removeSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag, edit?: ServiceEdit) {
     return changeSchedule(storage, task, { kind: "remove", tag }, edit);
+}
+
+export async function deleteTask(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag, timer: Timer | null) {
+    checkId(task.id);
+    checkTag(tag);
+    return withTaskChange(task.id, async () => {
+        // Use the same removal as removeSchedule, keeping the lock through service deletion.
+        if (timer !== null) {
+            await applySchedule(storage, task, { kind: "remove", tag: timer.tag, expected: timer }, { tag });
+        } else {
+            await requireNoTimer(storage, task.id);
+        }
+        try {
+            await removeService(storage, task, tag);
+        } catch (error) {
+            const failure = error instanceof Error ? error : new Error(errorMessage(error));
+            throw Object.assign(failure, { scheduleRemoved: !!timer });
+        }
+    });
 }
 
 // Explicit caller action only. Recheck both tags and the requested schedule before restoring intent.

@@ -360,6 +360,28 @@ QUnit.module("schedule monitoring", () => {
         };
     }
 
+    QUnit.test("deletion leaves other jobs monitored and discards late reads for the deleted timer", async assert => {
+        const pending = Promise.withResolvers();
+        const { verify, timers, monitor, bus, reads, signal, states, finish } = await watch(id => id === "a" ? pending.promise : null);
+        const reading = verify("a");
+        await verify("b", running);
+        bus.request = () => ["/stop"];
+        const stop = monitor.stop("b");
+        monitor.forget("a");
+        await signal("Reloading", false);
+        await verify("b");
+        assert.strictEqual(states.b, "stopping");
+        finish("b", "/stop", "done");
+        await stop;
+        assert.strictEqual(states.b, "stopped");
+        pending.resolve(waiting);
+        await reading;
+        assert.deepEqual(reads, ["a", "b", "b"]);
+        assert.strictEqual(timers.a, undefined);
+        await assert.rejects(monitor.start("a", async () => {}));
+        monitor.close();
+    });
+
     QUnit.test("timer and execution signals stay independent without repeated discovery", async assert => {
         const { monitor, verify, states, reads, timers, timerChange, change, signals } = await watch(() => waiting);
         await verify("a");

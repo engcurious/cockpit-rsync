@@ -22,6 +22,20 @@ export function canRun(value: Status | undefined) {
     return value === "idle" || value === "completed" || value === "failed" || value === "stopped";
 }
 
+// Keep starts, saves and deletions mutually exclusive even during asynchronous verification.
+const changing = new Set<string>();
+
+export async function withTaskChange<T>(id: string, operation: () => Promise<T>) {
+    if (changing.has(id))
+        throw Object.assign(new Error("Task change already in progress"), { problem: "task-busy" });
+    changing.add(id);
+    try {
+        return await operation();
+    } finally {
+        changing.delete(id);
+    }
+}
+
 interface Unit {
     id?: string;
     props: Properties | null;
@@ -106,6 +120,7 @@ interface TimerEntry {
     id: string;
     value?: TaskTimer | undefined;
     reading?: boolean;
+    forgotten?: boolean;
     dirty?: boolean;
 }
 
@@ -115,14 +130,13 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
 }) {
     const units = new Map<string, Unit>();
     const paths = new Map<string, string>();
-    const starting = new Set<string>();
     const pendingJobs = new Set<() => void>();
     let active = true;
 
     const timers = new Map<string, TimerEntry>();
 
     async function refreshTimer(entry: TimerEntry) {
-        if (!active || !schedules)
+        if (!active || !schedules || entry.forgotten)
             return;
         if (entry.reading) {
             entry.dirty = true;
@@ -132,7 +146,7 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         do {
             entry.dirty = false;
             const value = await schedules.inspect(entry.id).catch(() => undefined);
-            if (!active)
+            if (!active || entry.forgotten)
                 return;
             if (!entry.dirty) {
                 entry.value = value;
@@ -314,6 +328,9 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
         verified({ task, object, unit, service }: { task: { id: string }; object: string; unit: Properties; service: Properties }) {
             if (!active)
                 return;
+            // Rediscovery must preserve pending stop jobs and observed outcomes.
+            if (paths.has(task.id))
+                return;
             // Signals can arrive while discovery is still verifying the service.
             let current = units.get(object);
             if (current?.props !== null) {
@@ -331,25 +348,34 @@ export function monitorTasks(bus: cockpit.DBusClient, update: (id: string, value
                 return refreshTimer(entry);
             }
         },
+        forget(id: string) {
+            const path = paths.get(id);
+            if (path) {
+                const timerPath = path.replace(/_2eservice$/, "_2etimer");
+                const entry = timers.get(timerPath);
+                if (entry)
+                    entry.forgotten = true;
+                timers.delete(timerPath);
+                units.delete(path);
+                paths.delete(id);
+            }
+        },
         async start(id: string, verify: (bus: cockpit.DBusClient) => Promise<void>) {
             const path = paths.get(id);
             const available = () => {
                 const unit = path && units.get(path);
                 return active && unit && (unit.stop ? unit.stop.done : canRun(unit.value));
             };
-            if (!available() || starting.has(id))
+            if (!available())
                 throw new Error("Task is not available");
-            starting.add(id);
-            try {
+            return withTaskChange(id, async () => {
                 await verify(bus);
                 if (!available())
                     throw new Error("Task is not available");
                 const result = await unitJob(bus, `cockpit-rsync-${id}.service`, "StartUnit", "fail", pendingJobs);
                 if (result !== "done" && !(result === "canceled" && path && units.get(path)?.stop))
                     throw new Error(`Start job ${result}`);
-            } finally {
-                starting.delete(id);
-            }
+            });
         },
         async stop(id: string) {
             const path = paths.get(id);

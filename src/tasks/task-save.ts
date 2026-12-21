@@ -33,6 +33,27 @@ function timerStatus(timer: ScheduleProgress["observed"]) {
     return _("The timer state is unknown. Check the task in systemd.");
 }
 
+export function deleteError(name: string, error: unknown) {
+    const failure = error as { problem?: string; progress?: ScheduleProgress; scheduleRemoved?: boolean; serviceMissing?: boolean };
+    const progress = failure.progress;
+    if (progress && progress.step !== "preflight") {
+        const title = progress.removed || progress.fileTag === null
+            ? _("The timer file was removed, but systemd could not confirm the change.")
+            : _("The task was kept, but the schedule could not be removed.");
+        return title + " " + timerStatus(progress.observed);
+    }
+    const prefix = failure.scheduleRemoved ? _("The schedule was removed.") + " " : "";
+    if (failure.serviceMissing)
+        return prefix + _("The service file is gone, but deletion could not be verified. Check the systemd user manager.");
+    if ("serviceMissing" in failure && failure.serviceMissing === undefined)
+        return prefix + _("Could not confirm task deletion. Check the service file and reload the systemd user manager.");
+    if (failure.problem === "task-busy")
+        return prefix + _("Wait for the task and any pending jobs to finish before deleting it.");
+    if (["change-conflict", "not-found", "unsupported-task", "invalid-task"].includes(failure.problem ?? ""))
+        return prefix + cockpit.format(_("Task $0 has changed or could not be verified. Reload the page."), name);
+    return prefix + cockpit.format(_("Could not delete task $0. Check the service file permissions and your systemd user session."), name);
+}
+
 async function partialSave(storage: TaskStorage, task: Task, service: Service, progress: ScheduleProgress, removing: boolean, original?: Retry) {
     const { id, created } = service.task;
     const { recovery } = progress;

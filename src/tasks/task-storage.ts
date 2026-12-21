@@ -3,7 +3,7 @@
 import cockpit from "cockpit";
 import { fsinfo } from "cockpit/fsinfo";
 
-import { manager, properties, root, systemd, timestamp } from "./task-execution.js";
+import { manager, properties, root, systemd, timestamp, withTaskChange } from "./task-execution.js";
 import { isValidCreated, reconstructTask, serializeTask, serviceFilename, taskFormat, taskMarker, type Task } from "./tasks.js";
 import { matchesTimerCalendar, parseTimer, serializeTimer, timerName, type Schedule } from "./timers.js";
 
@@ -185,11 +185,11 @@ function requireNoJob(unit: Record<string, cockpit.Variant>) {
 }
 
 // GetUnit only looks up an existing object. LoadUnit may bring a unit into memory.
-export async function timerObject(bus: cockpit.DBusClient, name: string, method: "GetUnit" | "LoadUnit", allowMissing = true) {
+export async function unitObject(bus: cockpit.DBusClient, name: string, method: "GetUnit" | "LoadUnit", allowMissing = true) {
     try {
         const [object] = await bus.call(root, manager, method, [name]);
         if (typeof object !== "string" || !object.startsWith(root + "/unit/"))
-            throw taskError("unsupported-task", "Invalid systemd timer path");
+            throw taskError("unsupported-task", "Invalid systemd unit path");
         return object;
     } catch (error) {
         if (allowMissing && error && typeof error === "object" && "name" in error && error.name === systemd + ".NoSuchUnit")
@@ -205,7 +205,7 @@ export async function inspectTimer(storage: TaskStorage, id: string, activation?
     const service = `cockpit-rsync-${id}.service`;
     const name = timerName(service);
     const { bus, directory } = storage;
-    const object = await timerObject(bus, name, "LoadUnit", !file);
+    const object = await unitObject(bus, name, "LoadUnit", !file);
     if (!object)
         return null;
 
@@ -284,7 +284,7 @@ export async function checkTimerLinks({ bus, directory, uid }: TaskStorage, name
 
 // A failed publication may have left the manager with a stale or missing unit.
 export async function timerNeedsReload({ bus, directory }: TaskStorage, name: string) {
-    const object = await timerObject(bus, name, "GetUnit");
+    const object = await unitObject(bus, name, "GetUnit");
     if (!object)
         return false;
     const unit = await unitProperties(bus, object, "Unit");
@@ -348,8 +348,10 @@ export async function removeTimer(storage: TaskStorage, id: string, tag: cockpit
     checkId(id);
     checkTag(tag);
     const service = `cockpit-rsync-${id}.service`;
-    if (await loadTimer(storage, id, { tag }))
-        await replaceFile(`${storage.directory}/${timerName(service)}`, null, tag);
+    if (!await loadTimer(storage, id, { tag }))
+        return false;
+    await replaceFile(`${storage.directory}/${timerName(service)}`, null, tag);
+    return true;
 }
 
 async function checkTimeoutPolicy() {
@@ -452,6 +454,54 @@ export async function verifyScheduleTask(storage: TaskStorage, task: SavedTask, 
     return { serviceTag: original.tag, verifyService };
 }
 
+async function missingService(path: string) {
+    return fsinfo(path, ["type"], { follow: false }).then(() => false, error => {
+        if (error?.problem === "not-found")
+            return true;
+        throw error;
+    });
+}
+
+export async function requireNoTimer(storage: TaskStorage, id: string) {
+    if (await inspectTimer(storage, id, "after"))
+        throw taskError("change-conflict", "Unexpected timer");
+    await checkTimerLinks(storage, timerName(`cockpit-rsync-${id}.service`), "absent");
+}
+
+export async function removeService(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag) {
+    const { id } = task;
+    const { bus, directory, uid } = storage;
+    checkId(id);
+    checkTag(tag);
+    const name = `cockpit-rsync-${id}.service`;
+    const path = `${directory}/${name}`;
+    await verifyScheduleTask(storage, task, false, tag);
+    // The manager and links were checked before re-reading the service. Catch a
+    // timer published in the meantime and recheck the service without following links.
+    const [info, timer] = await Promise.all([checkMetadata(path, "reg", uid), loadTimer(storage, id)]);
+    if (info.tag !== tag || timer)
+        throw taskError("change-conflict", "Task changed during verification");
+
+    try {
+        await replaceFile(path, null, tag);
+        await bus.call(root, manager, "Reload", []);
+        if (!await missingService(path))
+            throw taskError("change-conflict", "Service file still exists");
+        const object = await unitObject(bus, name, "LoadUnit");
+        if (object) {
+            const unit = await unitProperties(bus, object, "Unit");
+            requireNoJob(unit);
+            if (unit.Id?.v !== name || unit.LoadState?.v !== "not-found" || unit.FragmentPath?.v !== "" || unit.ActiveState?.v !== "inactive")
+                throw taskError("change-conflict", "Service still loaded");
+        }
+        await requireNoTimer(storage, id);
+    } catch (error) {
+        // A lost reply can follow a successful unlink. Never retry the write.
+        const serviceMissing = await missingService(path).catch(() => undefined);
+        throw Object.assign(new Error(errorMessage(error)), error, { serviceMissing });
+    }
+}
+
 export async function verifyStart(bus: cockpit.DBusClient, task: SavedTask) {
     checkId(task.id);
     const content = serializeTask(task, task.created);
@@ -504,6 +554,10 @@ async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<S
 
 export async function saveService(storage: TaskStorage, task: Task, id: string, tag: cockpit.FileTag, expectManual = false) {
     checkId(id);
+    return withTaskChange(id, () => saveInactiveService(storage, task, id, tag, expectManual));
+}
+
+async function saveInactiveService(storage: TaskStorage, task: Task, id: string, tag: cockpit.FileTag, expectManual: boolean) {
     const { directory, uid } = storage;
     await validateDirectories(task);
     // A timer may have appeared while the manual task was open.

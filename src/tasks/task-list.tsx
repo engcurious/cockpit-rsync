@@ -14,6 +14,7 @@ import {
 import { EmptyState, EmptyStateBody, EmptyStateFooter } from '@patternfly/react-core/dist/esm/components/EmptyState/index.js';
 import { Icon } from '@patternfly/react-core/dist/esm/components/Icon/index.js';
 import { MenuToggle } from '@patternfly/react-core/dist/esm/components/MenuToggle/index.js';
+import { Modal, ModalBody, ModalFooter, ModalHeader } from '@patternfly/react-core/dist/esm/components/Modal/index.js';
 import { Popover } from '@patternfly/react-core/dist/esm/components/Popover/index.js';
 import { Spinner } from '@patternfly/react-core/dist/esm/components/Spinner/index.js';
 import { Bullseye } from '@patternfly/react-core/dist/esm/layouts/Bullseye/index.js';
@@ -40,6 +41,8 @@ import type { PreviewRequest } from '../rsync/rsync.js';
 import { describeSchedule, scheduleSummary } from './schedule-format.js';
 import { scheduleZone, useServerTime } from './task-time.js';
 import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
+import { deleteError } from './task-save.js';
+import { canRemoveTimer, deleteTask } from './timer-lifecycle.js';
 import { inspectTimer, listTasks, taskStorage, verifyStart, type SavedTask, type SaveTaskResult, type TaskTimer, type UnverifiedTask } from './task-storage.js';
 
 const _ = cockpit.gettext;
@@ -83,7 +86,45 @@ const TaskProblem = ({ task }: { task: UnverifiedTask }) => {
     );
 };
 
-export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
+const DeleteDialog = ({ name, scheduled, onDelete }: { name: string; scheduled: boolean; onDelete: () => Promise<void> }) => {
+    const dialogs = useDialogs();
+    const [pending, setPending] = useState(false);
+    const submitting = useRef(false);
+    const handleDelete = async () => {
+        if (submitting.current)
+            return;
+        submitting.current = true;
+        setPending(true);
+        await onDelete();
+        dialogs.close();
+    };
+    const message = scheduled
+        ? _("This will permanently delete the task “$0” and its schedule.")
+        : _("This will permanently delete the task “$0”.");
+
+    return (
+        <Modal
+            isOpen variant="small" aria-labelledby="delete-title" aria-describedby="delete-description"
+            elementToFocus="#delete-cancel" {...!pending && { onClose: dialogs.close }}
+        >
+            <ModalHeader title={_("Delete task?")} labelId="delete-title" />
+            <ModalBody id="delete-description">
+                <Stack hasGutter>
+                    <p>{cockpit.format(message, name)}</p>
+                    <p>{_("Source and destination files will remain unchanged.")}</p>
+                </Stack>
+            </ModalBody>
+            <ModalFooter>
+                <Button variant="danger" isLoading={pending} spinnerAriaLabel={_("Deleting task")} isAriaDisabled={pending} onClick={handleDelete}>
+                    {_("Delete")}
+                </Button>
+                <Button id="delete-cancel" variant="link" isDisabled={pending} onClick={() => dialogs.close()}>{_("Cancel")}</Button>
+            </ModalFooter>
+        </Modal>
+    );
+};
+
+export const Tasks = ({ result: savedResult }: { result: SaveTaskResult | null }) => {
     const dialogs = useDialogs();
     const [list, setList] = useState<Awaited<ReturnType<typeof listTasks>> | null>();
     const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -93,6 +134,16 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     const execution = useRef<ReturnType<typeof monitorTasks>>();
     const [starting, setStarting] = useState<Record<string, boolean>>({});
     const [error, setError] = useState("");
+    const [deleted, setDeleted] = useState<SavedTask | null>();
+    const result = deleted === undefined ? savedResult : null;
+    const createButton = useRef<HTMLButtonElement>(null);
+    const tags = useRef(new WeakMap<SavedTask, string>());
+    const remove = useRef<(task: SavedTask, tag: string, timer: TaskTimer) => Promise<void>>();
+
+    useEffect(() => {
+        if (deleted)
+            createButton.current?.focus();
+    }, [deleted]);
 
     useEffect(() => {
         let active = true;
@@ -103,12 +154,42 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
             update: (id, timer) => setTimers(previous => ({ ...previous, [id]: timer })),
         });
         execution.current = monitor;
-        Promise.all([storage, monitor.ready])
-                .then(([context]) => active ? listTasks(monitor.verified, context) : null)
-                .then(
-                    tasks => { if (active) setList(tasks); },
-                    () => { if (active) setList(null); }
-                );
+        const refresh = async () => {
+            const [context] = await Promise.all([storage, monitor.ready]);
+            if (active) {
+                const tasks = await listTasks(snapshot => {
+                    if (snapshot.tag)
+                        tags.current.set(snapshot.task, snapshot.tag);
+                    return monitor.verified(snapshot);
+                }, context);
+                if (active)
+                    setList(tasks);
+                return tasks;
+            }
+        };
+        refresh().catch(() => { if (active) setList(null); });
+        remove.current = async (task, tag, timer) => {
+            if (!active)
+                return;
+            // Manager reload signals must not load the timer while we are unloading it.
+            monitor.forget(task.id);
+            let failure = "";
+            try {
+                await deleteTask(await storage, task, tag, timer);
+            } catch (ex) {
+                failure = deleteError(task.name, ex);
+            }
+            // Refresh on partial and uncertain outcomes before enabling another attempt.
+            const tasks = await refresh().catch(() => null);
+            if (!active)
+                return;
+            if (!tasks)
+                setList(null);
+            else if (!failure && tasks.some(item => item.id === task.id))
+                failure = cockpit.format(_("Task $0 has changed or could not be verified. Reload the page."), task.name);
+            setDeleted(failure ? null : task);
+            setError(failure);
+        };
 
         // A replacement user manager needs a fresh Subscribe and fresh unit snapshots.
         let owner: string | null | undefined;
@@ -136,7 +217,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     if (list === undefined)
         return <Bullseye><Spinner aria-label={_("Loading tasks")} /></Bullseye>;
 
-    const create = <Button variant="primary" onClick={() => cockpit.location.go("/tasks/add")}>{_("Create task")}</Button>;
+    const create = <Button ref={createButton} variant="primary" onClick={() => cockpit.location.go("/tasks/add")}>{_("Create task")}</Button>;
     const empty = list?.length === 0 && !result;
 
     const showPreview = ({ sources, destination, recursive, times, perms, links }: PreviewRequest) => {
@@ -178,6 +259,13 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
         const stop = value === "running" || value === "stopping";
         const label = stop ? _("Stop") : _("Run now");
         const disabled = !canRun(value) || starting[task.id];
+        const tag = tags.current.get(task);
+        const timer = timers[task.id];
+        const confirmDelete = () => {
+            const onDelete = remove.current;
+            if (onDelete && tag && timer !== undefined && !dialogs.isActive())
+                dialogs.show(<DeleteDialog name={task.name} scheduled={!!timer} onDelete={() => onDelete(task, tag, timer)} />);
+        };
         return (
             <Flex
                 justifyContent={{ default: "justifyContentFlexEnd" }} alignItems={{ default: "alignItemsCenter" }}
@@ -201,7 +289,14 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
                     )}
                     items={[
                         { title: _("Preview changes"), isDisabled: stop || starting[task.id], onClick: () => showPreview(task) },
-                        { title: _("Edit"), isDisabled: disabled, onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) }
+                        { title: _("Edit"), isDisabled: disabled, onClick: () => cockpit.location.go(["tasks", task.id, "edit"]) },
+                        { isSeparator: true },
+                        {
+                            title: _("Delete"),
+                            isDanger: true,
+                            onClick: confirmDelete,
+                            isDisabled: disabled || value === "failed" || !tag || timer === undefined || (timer !== null && !canRemoveTimer(timer))
+                        }
                     ]}
                 />
             </Flex>
@@ -211,6 +306,7 @@ export const Tasks = ({ result }: { result: SaveTaskResult | null }) => {
     const saved = result && list ? list.find(task => task.id === result.id) : result;
     return (
         <Stack hasGutter>
+            {deleted && <Alert isInline isLiveRegion variant="success" title={cockpit.format(_("Task $0 deleted."), deleted.name)} />}
             {error && <Alert isInline isLiveRegion variant="danger" title={error} />}
             {result && (!saved || "error" in saved) &&
             <Alert isInline isLiveRegion variant="warning" title={_("The task was saved but could not be verified. Do not create it again.")}>
