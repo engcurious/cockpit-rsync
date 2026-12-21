@@ -284,9 +284,137 @@ msgstr "Diese Aufgabe würde Dateien zu folgenden Zeiten synchronisieren."
 msgid "Schedule $0 is incomplete."
 msgstr "Zeitplan $0 ist unvollständig."
 
-#: src/tasks/task-schedule.tsx:249
-msgid "Scheduled tasks cannot be saved yet. Remove all schedules to save this task."
-msgstr "Aufgaben mit Zeitplänen können noch nicht gespeichert werden. Entfernen Sie alle Zeitpläne, um diese Aufgabe zu speichern."
+#: src/tasks/task-schedule.tsx:88
+msgid "Minute of hour"
+msgstr "Minute der Stunde"
+
+#: src/tasks/task-schedule.tsx:88
+msgid "Day of month"
+msgstr "Tag des Monats"
+
+#: src/tasks/task-schedule.tsx:95
+msgid "Months without this day are skipped."
+msgstr "Monate ohne diesen Tag werden übersprungen."
+
+#: src/tasks/task-schedule.tsx:103
+msgid "Decrease"
+msgstr "Verringern"
+
+#: src/tasks/task-schedule.tsx:103
+msgid "Increase"
+msgstr "Erhöhen"
+
+#: src/tasks/task-schedule.tsx:115
+msgid "Enter a whole number from $0 to $1."
+msgstr "Geben Sie eine ganze Zahl von $0 bis $1 ein."
+
+#: src/tasks/task-schedule.tsx:139 src/tasks/task-schedule.tsx:141
+msgid "Time"
+msgstr "Uhrzeit"
+
+#: src/tasks/task-schedule.tsx:144
+msgid "Enter a time in 24-hour format, for example 07:05."
+msgstr "Geben Sie eine Uhrzeit im 24-Stunden-Format ein, zum Beispiel 07:05."
+
+#: src/tasks/task-schedule.tsx:145
+msgid "Enter a time between 00:00 and 23:59."
+msgstr "Geben Sie eine Uhrzeit zwischen 00:00 und 23:59 ein."
+
+#: src/tasks/task-schedule.tsx:153
+msgid "Enter a time."
+msgstr "Geben Sie eine Uhrzeit ein."
+
+#: src/tasks/task-schedule.tsx:195
+msgid "Frequency"
+msgstr "Häufigkeit"
+
+#: src/tasks/task-schedule.tsx:202
+msgid "Hourly"
+msgstr "Stündlich"
+
+#: src/tasks/task-schedule.tsx:203
+msgid "Daily"
+msgstr "Täglich"
+
+#: src/tasks/task-schedule.tsx:204
+msgid "Weekly"
+msgstr "Wöchentlich"
+
+#: src/tasks/task-schedule.tsx:205
+msgid "Monthly"
+msgstr "Monatlich"
+
+#: src/tasks/task-schedule.tsx:252
+msgid "Remove or change duplicate schedules."
+msgstr "Entfernen oder ändern Sie doppelte Zeitpläne."
+
+#: src/tasks/task-save.ts:28
+msgid "No timer was found."
+msgstr "Es wurde kein Timer gefunden."
+
+#: src/tasks/task-save.ts:30
+msgid "The timer is active."
+msgstr "Der Timer ist aktiv."
+
+#: src/tasks/task-save.ts:32
+msgid "The timer is disabled."
+msgstr "Der Timer ist deaktiviert."
+
+#: src/tasks/task-save.ts:32
+msgid "The timer is inactive."
+msgstr "Der Timer ist inaktiv."
+
+#: src/tasks/task-save.ts:33
+msgid "The timer state is unknown. Check the task in systemd."
+msgstr "Der Timerstatus ist unbekannt. Überprüfen Sie die Aufgabe in systemd."
+
+#: src/tasks/task-save.ts:40
+msgid "The task was saved, but scheduling did not finish."
+msgstr "Die Aufgabe wurde gespeichert, aber die Zeitplanung konnte nicht abgeschlossen werden."
+
+#: src/tasks/task-save.ts:44
+msgid "The task could not be verified. Check the saved task before making further changes."
+msgstr "Die Aufgabe konnte nicht überprüft werden. Prüfen Sie die gespeicherte Aufgabe, bevor Sie weitere Änderungen vornehmen."
+
+#: src/tasks/task-save.ts:46
+msgid "The task settings were not updated. Check the schedule before trying again."
+msgstr "Die Aufgabeneinstellungen wurden nicht aktualisiert. Überprüfen Sie den Zeitplan, bevor Sie es erneut versuchen."
+
+#: src/tasks/task-save.ts:48
+msgid "The task was saved, but the schedule change could not be confirmed."
+msgstr "Die Aufgabe wurde gespeichert, aber die Änderung des Zeitplans konnte nicht bestätigt werden."
+
+#: src/tasks/task-save.ts:51
+msgid "The timer file was removed, but systemd could not confirm the change."
+msgstr "Die Timer-Datei wurde entfernt, aber systemd konnte die Änderung nicht bestätigen."
+
+#: src/tasks/task-save.ts:50
+msgid "The task was kept, but the schedule could not be removed."
+msgstr "Die Aufgabe wurde beibehalten, aber der Zeitplan konnte nicht entfernt werden."
+
+#: src/tasks/task-save.ts:55
+msgid "The task and schedule were saved, but timer setup did not finish."
+msgstr "Die Aufgabe und der Zeitplan wurden gespeichert, aber die Einrichtung des Timers konnte nicht abgeschlossen werden."
+
+#: src/tasks/task-storage.ts:552
+msgid "Could not confirm whether the task was created."
+msgstr "Es konnte nicht bestätigt werden, ob die Aufgabe erstellt wurde."
+
+#: src/tasks/task-save.ts:86
+msgid "Check the Tasks page before creating this task again."
+msgstr "Überprüfen Sie die Seite „Aufgaben“, bevor Sie diese Aufgabe erneut erstellen."
+
+#: src/tasks/task-save.ts:90
+msgid "Scheduling was not attempted."
+msgstr "Die Zeitplanung wurde nicht gestartet."
+
+#: src/tasks/task-form.tsx:357
+msgid "Retry and start timer"
+msgstr "Erneut versuchen und Timer starten"
+
+#: src/tasks/task-form.tsx:357
+msgid "Retry scheduling"
+msgstr "Zeitplanung erneut versuchen"
 
 #: src/tasks/task-form.tsx:298
 msgid "Save changes"
@@ -925,3 +1053,7 @@ msgstr "Dateisynchronisierung mit rsync"
 #: io.github.engcurious.cockpit_rsync.metainfo.xml:8
 msgid "This Cockpit add-on provides a page for rsync. File synchronization is not yet available."
 msgstr "Diese Cockpit-Erweiterung bietet eine Seite für rsync. Dateisynchronisierung ist noch nicht verfügbar."
+
+#: io.github.engcurious.cockpit_rsync.metainfo.xml:15
+msgid "engcurious"
+msgstr "engcurious"

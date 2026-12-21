@@ -43,7 +43,7 @@ export function checkTag(tag: cockpit.FileTag | undefined): asserts tag is cockp
         throw taskError("invalid-task", "Invalid task file tag");
 }
 
-async function validateDirectories(task: Task) {
+export async function validateDirectories(task: Task) {
     // '/.' requires a directory. Keep resolved names only for overlap checks, never for rsync.
     const paths = [task.destination, ...task.sources].map(path => path + "/.");
     let output: Uint8Array;
@@ -417,7 +417,7 @@ export function errorMessage(error: unknown) {
 
 type OnVerified = (snapshot: Awaited<ReturnType<typeof readTask>>) => void;
 
-async function readInactive(storage: TaskStorage, id: string,
+export async function readInactive(storage: TaskStorage, id: string,
     expected?: { tag?: cockpit.FileTag; content?: string }, onVerified?: OnVerified) {
     let snapshot;
     try {
@@ -444,10 +444,10 @@ function checkService({ unit }: Awaited<ReturnType<typeof readTask>>) {
         throw taskError("task-busy", "Task is not inactive");
 }
 
-export async function verifyScheduleTask(storage: TaskStorage, task: SavedTask, checkPaths: boolean) {
+export async function verifyScheduleTask(storage: TaskStorage, task: SavedTask, checkPaths: boolean, tag?: cockpit.FileTag) {
     const { id } = task;
     const content = serializeTask(task, task.created);
-    const original = await readInactive(storage, id, { content }, checkService);
+    const original = await readInactive(storage, id, { content, ...(tag !== undefined && { tag }) }, checkService);
     if (checkPaths)
         await validateDirectories(original.task);
     const verifyService = () => readInactive(storage, id, { content, tag: original.tag }, checkService);
@@ -461,14 +461,30 @@ export async function verifyStart(bus: cockpit.DBusClient, task: SavedTask) {
     await readInactive(await taskStorage(bus), task.id, { content });
 }
 
-export async function loadTask(id: string, onVerified?: OnVerified) {
-    checkId(id);
+export async function withTaskStorage<T>(operation: (storage: TaskStorage) => Promise<T>) {
     const bus = cockpit.dbus(systemd, { bus: "session" });
     try {
-        return await readInactive(await taskStorage(bus), id, undefined, onVerified);
+        return await operation(await taskStorage(bus));
     } finally {
         bus.close();
     }
+}
+
+export async function loadTask(id: string, onVerified?: OnVerified) {
+    checkId(id);
+    return withTaskStorage(storage => readInactive(storage, id, undefined, onVerified));
+}
+
+export async function loadTaskForEdit(id: string, onVerified?: OnVerified) {
+    checkId(id);
+    return withTaskStorage(async storage => {
+        const service = await readInactive(storage, id, undefined, onVerified);
+        try {
+            return { ...service, timer: await inspectTimer(storage, id, "after") };
+        } catch (error) {
+            throw taskError("unsupported-task", errorMessage(error));
+        }
+    });
 }
 
 export async function createTask(task: Task): Promise<SaveTaskResult> {
@@ -482,36 +498,69 @@ export async function updateTask(id: string, tag: cockpit.FileTag, task: Task): 
 }
 
 async function saveTask(task: Task, id: string, tag: cockpit.FileTag): Promise<SaveTaskResult> {
-    const bus = cockpit.dbus(systemd, { bus: "session" });
+    return withTaskStorage(async storage => {
+        const result = await saveService(storage, task, id, tag);
+        return "error" in result ? result : result.task;
+    });
+}
+
+export async function saveService(storage: TaskStorage, task: Task, id: string, tag: cockpit.FileTag, expectManual = false) {
+    checkId(id);
+    const { directory, uid } = storage;
+    await validateDirectories(task);
+    // A timer may have appeared while the manual task was open.
+    if (expectManual && await inspectTimer(storage, id, "after"))
+        throw taskError("change-conflict", "Unexpected timer");
+    const current = tag === "-" ? null : await readInactive(storage, id, { tag });
+    const created = current?.task.created ?? (await cockpit.spawn(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], { err: "message" })).trim();
+    let content: string;
     try {
-        const storage = await taskStorage(bus);
-        const { directory, uid } = storage;
-        await validateDirectories(task);
-        const created = tag === "-"
-            ? (await cockpit.spawn(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], { err: "message" })).trim()
-            : (await readInactive(storage, id, { tag })).task.created;
-        let content: string;
+        content = serializeTask(task, created);
+    } catch (error) {
+        throw taskError("invalid-task", errorMessage(error));
+    }
+    if (current && content === serializeTask(current.task, created))
+        return current;
+    if (tag === "-") {
+        await cockpit.spawn(["mkdir", "-p", "--", directory], { err: "message" });
+        await checkMetadata(directory, "dir", uid);
+    }
+    return writeService(storage, id, tag, content);
+}
+
+export async function writeService(storage: TaskStorage, id: string, tag: cockpit.FileTag, content: string) {
+    checkId(id);
+    if (tag !== "-")
+        checkTag(tag);
+    let written;
+    try {
+        written = await replaceFile(`${storage.directory}/cockpit-rsync-${id}.service`, content, tag);
+    } catch (error) {
+        const problem = error && typeof error === "object" && "problem" in error && error.problem;
+        if (tag !== "-" || problem === "change-conflict" || problem === "access-denied" || problem === "not-found")
+            throw error;
+
+        // The create may have reached disk before the reply was lost. Read once on
+        // a fresh connection, keeping the original UUID and exact creation timestamp.
         try {
-            content = serializeTask(task, created);
-        } catch (error) {
-            throw taskError("invalid-task", errorMessage(error));
+            return await withTaskStorage(fresh => {
+                if (fresh.directory !== storage.directory || fresh.uid !== storage.uid)
+                    throw taskError("change-conflict", "Task storage changed during creation");
+                return readInactive(fresh, id, { content });
+            });
+        } catch {
+            return { id, severity: "warning", uncertain: true, error: cockpit.gettext("Could not confirm whether the task was created.") } as const;
         }
-        if (tag === "-") {
-            await cockpit.spawn(["mkdir", "-p", "--", directory], { err: "message" });
-            await checkMetadata(directory, "dir", uid);
-        }
-        await replaceFile(`${directory}/cockpit-rsync-${id}.service`, content, tag);
-        // Publication succeeded. Report the ID even if systemd cannot verify it; do not retry.
-        try {
-            // Manager.Reload replies only after the user manager has finished reloading.
-            if (tag !== "-")
-                await bus.call(root, manager, "Reload", []);
-            return (await readTask(storage, id, { content })).task;
-        } catch (error) {
-            return unverified(id, error);
-        }
-    } finally {
-        bus.close();
+    }
+    // Publication succeeded. Report the ID even if systemd cannot verify it; do not retry.
+    try {
+        checkTag(written);
+        if (tag !== "-")
+            await storage.bus.call(root, manager, "Reload", []);
+        const snapshot = await readTask(storage, id, { content, tag: written });
+        return { task: snapshot.task, tag: written };
+    } catch (error) {
+        return unverified(id, error);
     }
 }
 

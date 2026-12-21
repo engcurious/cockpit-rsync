@@ -3,7 +3,7 @@
 import { registerHooks } from "node:module";
 import QUnit from "qunit";
 
-let parseTimer, serializeTimer;
+let parseTimer, scheduleIssue, serializeTimer;
 QUnit.module("task timers", {
     async before() {
         // Resolve the browser's .js import to the TypeScript source, as in task-storage.js.
@@ -13,7 +13,7 @@ QUnit.module("task timers", {
             },
         });
         try {
-            ({ parseTimer, serializeTimer } = await import("../src/tasks/timers.ts"));
+            ({ parseTimer, scheduleIssue, serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();
         }
@@ -103,6 +103,15 @@ QUnit.test("reject malformed schedules and arbitrary calendar input", assert => 
         assert.throws(() => serializeTimer(service, [daily, rule], true), JSON.stringify(rule));
     assert.throws(() => serializeTimer(service, null, true));
     assert.throws(() => serializeTimer(service, [daily], "false"));
+});
+
+QUnit.test("form validation uses the same normalized schedules as timer publication", assert => {
+    assert.strictEqual(scheduleIssue([]), null);
+    assert.strictEqual(scheduleIssue([daily, weekly]), null);
+    assert.strictEqual(scheduleIssue([daily, { ...weekly, weekdays: [] }]), "incomplete");
+    assert.strictEqual(scheduleIssue([{ ...daily, time: "24:00" }]), "incomplete");
+    assert.strictEqual(scheduleIssue([daily, { ...daily, time: "2:00" }]), "duplicate");
+    assert.strictEqual(scheduleIssue([weekly, { ...weekly, weekdays: ["Tue", "Mon"] }]), "duplicate");
 });
 
 QUnit.test("reject duplicate rules after normalization", assert => {

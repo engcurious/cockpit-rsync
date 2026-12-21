@@ -26,8 +26,10 @@ import { FileChooser } from 'cockpit/react/FileChooser';
 import { useDialogs, WithDialogs } from 'dialogs';
 import { Preview } from '../rsync/preview.js';
 import { canRun, monitorTasks, systemd, type Status } from './task-execution.js';
-import { TaskSchedule, type ScheduleRule } from './task-schedule.jsx';
-import { createTask, loadTask, updateTask, type SaveTaskResult } from './task-storage.js';
+import { scheduleRule, TaskSchedule } from './task-schedule.jsx';
+import { type OriginalTask, type PartialSave, saveTaskForm } from './task-save.js';
+import { scheduleIssue } from './timers.js';
+import { loadTaskForEdit, type SaveTaskResult } from './task-storage.js';
 import { isValidTaskName, isValidTaskPath } from './tasks.js';
 
 const _ = cockpit.gettext;
@@ -149,7 +151,6 @@ const SourcePaths = ({ sources, setSources }: { sources: Source[]; setSources: (
 };
 
 type TaskFormProps = { onSaved: (result: SaveTaskResult) => void };
-type OriginalTask = Awaited<ReturnType<typeof loadTask>>;
 
 function editError(error: unknown) {
     const problem = error && typeof error === "object" && "problem" in error ? error.problem : null;
@@ -172,7 +173,7 @@ export const TaskFormPage = ({ id, onSaved }: TaskFormProps & { id: string | nul
             return;
         let active = true;
         const monitor = monitorTasks(cockpit.dbus(systemd, { bus: "session" }), (_, value) => setStatus(value));
-        monitor.ready.then(() => active ? loadTask(id, monitor.verified) : undefined).then(
+        monitor.ready.then(() => active ? loadTaskForEdit(id, monitor.verified) : undefined).then(
             task => { if (active) setOriginal(task); },
             error => { if (active) setOriginal(editError(error) ?? _("This task could not be loaded.")); }
         );
@@ -208,6 +209,7 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
     const [name, setName] = useState(task?.name ?? "");
     const [nameTouched, setNameTouched] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [partial, setPartial] = useState<PartialSave>();
     const [error, setError] = useState("");
     const submitting = useRef(false);
     const [sources, setSources] = useState(() => (task?.sources ?? [""]).map((path, id) => ({ id, path })));
@@ -216,12 +218,16 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
     const [times, setTimes] = useState(task?.times ?? true);
     const [perms, setPerms] = useState(task?.perms ?? false);
     const [links, setLinks] = useState(task?.links ?? false);
-    const [schedules, setSchedules] = useState<ScheduleRule[]>([]);
+    const [schedules, setSchedules] = useState(() => original?.timer?.rules.map((rule, id) => scheduleRule(id, rule)) ?? []);
     const paths = sources.map(s => s.path);
     const request = { sources: paths, destination, recursive, times, perms, links };
     const ready = recursive && [...paths, destination].every(isValidTaskPath);
     const validName = isValidTaskName(name);
-    const valid = ready && validName && !locked && schedules.length === 0;
+    const issue = scheduleIssue(schedules);
+    const disabled = saving || locked || !!partial;
+    const retry = partial?.retry;
+    const startsTimer = retry && ("recovery" in retry ? retry.recovery.target === "active" : !retry.timer);
+    const valid = ready && validName && !locked && !issue && (!partial || !!retry);
     const nameError = (nameTouched || name) && !validName &&
         (name.trim() ? _("Avoid control characters, leading or trailing spaces, and a final backslash.") : _("Enter a name."));
 
@@ -235,21 +241,27 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
         setSaving(true);
         setError("");
         try {
-            const data = { name, ...request };
-            const result = original ? await updateTask(original.task.id, original.tag, data) : await createTask(data);
-            if (location === cockpit.location)
+            const result = await saveTaskForm({ name, ...request }, schedules, retry ?? original);
+            if (location !== cockpit.location)
+                return;
+            if ("title" in result) {
+                setPartial(result);
+                submitting.current = false;
+                setSaving(false);
+            } else {
                 onSaved(result);
+            }
         } catch (ex) {
             submitting.current = false;
             setSaving(false);
             const message = ex && typeof ex === "object" && "message" in ex ? String(ex.message) : cockpit.message(String(ex));
-            setError(original ? editError(ex) ?? message : message);
+            setError(editError(ex) ?? message);
         }
     };
 
     const form = (
-        <fieldset disabled={saving || locked} className="pf-v6-c-form__fieldset">
-            <Form isHorizontal isWidthLimited onSubmit={handleSubmit}>
+        <fieldset disabled={disabled} className="pf-v6-c-form__fieldset">
+            <Form id="task-form" isHorizontal isWidthLimited onSubmit={handleSubmit}>
                 <FormSection title={_("Task details")} titleElement="h2">
                     <FormGroup label={_("Name")} fieldId="task-name" isRequired>
                         <TextInput
@@ -299,8 +311,9 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
                         />
                     </FormGroup>
                 </FormSection>
-                <TaskSchedule rules={schedules} setRules={setSchedules} disabled={saving || locked} />
+                <TaskSchedule rules={schedules} setRules={setSchedules} disabled={disabled} duplicate={issue === "duplicate"} />
                 {error && <Alert isInline isLiveRegion variant="danger" title={_("Could not save the task.")}>{error}</Alert>}
+                {!partial &&
                 <Flex>
                     <Button
                         variant="primary" type="submit" isDisabled={!valid || saving}
@@ -318,7 +331,7 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
                         {_("Preview changes")}
                     </Button>
                     <Button variant="link" onClick={() => cockpit.location.go("/")}>{_("Cancel")}</Button>
-                </Flex>
+                </Flex>}
             </Form>
         </fieldset>
     );
@@ -335,7 +348,24 @@ const TaskForm = ({ original, locked, onSaved }: TaskFormProps & { original: Ori
             <PageSection hasBodyWrapper={false}>
                 <Title headingLevel="h1">{title}</Title>
             </PageSection>
-            <PageSection isFilled hasBodyWrapper={false}>{form}</PageSection>
+            <PageSection isFilled hasBodyWrapper={false}>
+                {form}
+                {partial &&
+                <Alert isInline isLiveRegion variant="warning" title={partial.title}>
+                    <p>{partial.detail}</p>
+                    <p>{cockpit.format(_("Task ID: $0"), partial.id)}</p>
+                    <Flex>
+                        {retry &&
+                        <Button
+                            variant="secondary" type="submit" form="task-form" isDisabled={!valid || saving}
+                            isLoading={saving} spinnerAriaLabel={_("Saving task")}
+                        >
+                            {startsTimer ? _("Retry and start timer") : _("Retry scheduling")}
+                        </Button>}
+                        <Button variant="link" isDisabled={saving} onClick={() => cockpit.location.go("/")}>{_("Tasks")}</Button>
+                    </Flex>
+                </Alert>}
+            </PageSection>
         </>
     );
 };

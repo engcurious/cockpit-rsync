@@ -113,12 +113,14 @@ QUnit.module("task storage", hooks => {
                     return { shortCircuit: true, url: import.meta.url };
                 if (specifier === "./task-execution.js") return next("./task-execution.ts", context);
                 if (specifier === "./task-storage.js") return next("./task-storage.ts", context);
+                if (specifier === "./timer-lifecycle.js") return next("./timer-lifecycle.ts", context);
                 if (specifier === "./timers.js") return next("./timers.ts", context);
                 return next(specifier === "./tasks.js" ? "./tasks.ts" : specifier, context);
             },
         });
         try {
-            storage = { ...await import("../src/tasks/task-storage.ts"), ...await import("../src/tasks/timer-lifecycle.ts") };
+            storage = { ...await import("../src/tasks/task-storage.ts"), ...await import("../src/tasks/timer-lifecycle.ts"),
+                ...await import("../src/tasks/task-save.ts") };
             ({ serializeTimer } = await import("../src/tasks/timers.ts"));
         } finally {
             hook.deregister();
@@ -135,6 +137,41 @@ QUnit.module("task storage", hooks => {
         activeState = "inactive";
         cockpit.dbus = () => ({ call, close() {} });
     });
+
+    for (const rules of [[], [{ frequency: "daily", time: "02:00" }]]) {
+        const kind = rules.length ? "scheduled" : "manual";
+        QUnit.test(`${kind} create cannot submit a second service after a lost reply while offline`, async assert => {
+            const open = cockpit.file;
+            const connect = cockpit.dbus;
+            let published;
+            cockpit.file = path => ({
+                ...open(path),
+                replace(content, tag) {
+                    open(path).replace(content, tag);
+                    published = path;
+                    cockpit.file = open;
+                    cockpit.dbus = () => { throw new Error("Offline") };
+                    throw Object.assign(new Error("Reply lost"), { problem: "disconnected" });
+                },
+            });
+            let result;
+            try {
+                result = await storage.saveTaskForm(task, rules);
+            } catch {
+                // A rejected save leaves Create available. Simulate clicking it after reconnect.
+                cockpit.dbus = connect;
+                result = await storage.saveTaskForm(task, rules);
+            } finally {
+                cockpit.dbus = connect;
+                cockpit.file = open;
+            }
+            assert.deepEqual([...files.keys()].filter(path => path.endsWith(".service")), [published]);
+            assert.strictEqual(published, `${dir}/cockpit-rsync-${result.id}.service`);
+            assert.ok(result.title, "The form shows a partial-save alert and hides Create");
+            assert.notOk(result.retry, "No retry against an unverified service");
+            assert.false([...files.keys()].some(path => path.endsWith(".timer")));
+        });
+    }
 
     QUnit.test("create and discover a static service alongside an unsupported one", async assert => {
         assert.deepEqual(await storage.listTasks(), []);
@@ -855,7 +892,7 @@ QUnit.module("task storage", hooks => {
                 case "StartUnit": {
                     assert.deepEqual(args, [name, "fail"], "Only start the companion timer");
                     assert.true(state.enabled);
-                    assert.false(state.stamp);
+                    if (!state.keepHistory) assert.false(state.stamp);
                     assert.strictEqual(signals.size, 1);
                     const finish = () => {
                         state.active = state.result === "done" && !state.inactive;
@@ -909,7 +946,381 @@ QUnit.module("task storage", hooks => {
             cockpit.file = open;
             assert.strictEqual(signals.size, 0);
             assert.strictEqual(state.closeHandlers.size, 0);
-            assert.strictEqual(files.get(dir + "/" + service), serializeTask(task, created));
+            assert.strictEqual(files.get(dir + "/" + service), serializeTask(loaded, created));
+        });
+
+        QUnit.module("task forms", hooks => {
+            const multiple = [
+                { frequency: "weekly", weekdays: ["Mon", "Wed"], time: "07:05" },
+                { frequency: "weekly", weekdays: ["Tue", "Thu", "Sun"], time: "20:15" },
+                ...replacement,
+                { frequency: "monthly", day: 31, time: "00:00" },
+            ];
+            const edit = () => storage.loadTaskForEdit(saved.id);
+            const save = (...args) => storage.saveTaskForm(...args);
+            let unit;
+            hooks.beforeEach(assert => {
+                unit = dir + "/" + service;
+                cockpit.dbus = () => units.bus;
+                cockpit.file = file => ({
+                    ...open(file),
+                    replace(content, tag) {
+                        if (file === unit) {
+                            assert.false(state.active, "Never publish the service under a running timer");
+                            operations.push("service");
+                        } else {
+                            assert.strictEqual(file, path);
+                            assert.strictEqual(files.get(unit), serializeTask(loaded, created));
+                        }
+                        return open(file).replace(content, tag);
+                    },
+                });
+                const call = units.bus.call;
+                units.bus.call = (...args) => {
+                    if (args[2] === "Reload" && files.get(unit) === serializeTask(edited, created))
+                        loaded = edited;
+                    return call(...args);
+                };
+            });
+
+            async function create(schedules) {
+                // Reserve the fixture's name for the form's first UUID, leaving file tags random.
+                files.delete(unit);
+                tags.delete(unit);
+                const random = crypto.randomUUID;
+                crypto.randomUUID = () => {
+                    crypto.randomUUID = random;
+                    return saved.id;
+                };
+                try {
+                    return await save(task, schedules);
+                } finally {
+                    crypto.randomUUID = random;
+                }
+            }
+
+            function loseServiceReply(afterWrite) {
+                const file = cockpit.file;
+                cockpit.file = name => name !== unit ? file(name) : {
+                    ...file(name),
+                    async replace(content, tag) {
+                        const written = file(name).replace(content, tag);
+                        afterWrite?.(written);
+                        throw new Error("Reply lost");
+                    },
+                };
+            }
+
+            for (const schedules of [[], multiple]) {
+                const kind = schedules.length ? "scheduled" : "manual";
+                QUnit.test(`${kind} create verifies the original service after a lost reply`, async assert => {
+                    let connections = 0;
+                    cockpit.dbus = () => {
+                        connections++;
+                        return { ...units.bus };
+                    };
+                    loseServiceReply(() => { hostTime = "2026-12-21T00:00:00Z" });
+                    assert.deepEqual(await create(schedules), saved);
+                    assert.strictEqual(connections, 2, "One fresh connection to verify the service");
+                    assert.strictEqual(operations.filter(op => op === "service").length, 1);
+                    assert.strictEqual(state.active, schedules.length > 0);
+                    assert.deepEqual((await edit()).timer?.rules ?? [], schedules);
+                });
+
+                QUnit.test(`${kind} create refuses a different valid service at the original UUID`, async assert => {
+                    let external;
+                    loseServiceReply(tag => {
+                        loaded = edited;
+                        external = open(unit).replace(serializeTask(edited, created), tag);
+                    });
+                    const result = await create(schedules);
+                    assert.strictEqual(result.id, saved.id);
+                    assert.ok(result.title);
+                    assert.notOk(result.retry);
+                    assert.strictEqual(tags.get(unit), external);
+                    assert.deepEqual(operations, ["service"]);
+                    assert.false(files.has(path));
+                });
+
+                QUnit.test(`${kind} create allows correction after validation and a confirmed write denial`, async assert => {
+                    const file = cockpit.file;
+                    await assert.rejects(save({ ...task, destination: "/旅行/sub" }, schedules), hasProblem("invalid-task"));
+                    cockpit.file = name => ({
+                        ...file(name),
+                        replace() { throw Object.assign(new Error("Denied"), { problem: "access-denied" }); },
+                    });
+                    await assert.rejects(create(schedules), hasProblem("access-denied"));
+                    assert.false(files.has(unit));
+                    assert.false(files.has(path));
+                    cockpit.file = file;
+                    assert.deepEqual(await create(schedules), saved);
+                    assert.strictEqual(operations.filter(op => op === "service").length, 1);
+                });
+            }
+
+            QUnit.test("scheduling retry after a lost service reply keeps the verified tag and UUID", async assert => {
+                loseServiceReply();
+                state.fail = "StartUnit";
+                const partial = await create(multiple);
+                const tag = tags.get(unit);
+                assert.strictEqual(partial.retry.task.id, saved.id);
+                assert.strictEqual(partial.retry.tag, tag);
+                state.fail = undefined;
+                assert.deepEqual(await save(task, multiple, partial.retry), saved);
+                assert.strictEqual(tags.get(unit), tag);
+                assert.strictEqual(operations.filter(op => op === "service").length, 1);
+            });
+
+            QUnit.test("manual create, no-op and manual edit", async assert => {
+                assert.deepEqual(await create([]), saved);
+                const original = await edit();
+                assert.strictEqual(original.timer, null);
+                assert.deepEqual(await save(task, [], original), saved);
+                assert.deepEqual(operations, ["service"]);
+                assert.deepEqual(await save(edited, [], original), { ...saved, ...edited });
+                assert.deepEqual(operations, ["service", "service", "Reload"]);
+                assert.false(files.has(path));
+            });
+
+            QUnit.test("scheduled creation and edit load every independent rule and both tags", async assert => {
+                assert.deepEqual(await create(multiple), saved);
+                assert.strictEqual(operations[0], "service");
+                assert.strictEqual(operations.at(-1), "StartUnit");
+                const original = await edit();
+                assert.deepEqual(original.timer.rules, multiple);
+                assert.strictEqual(original.tag, tags.get(unit));
+                assert.strictEqual(original.timer.tag, tags.get(path));
+                operations.length = 0;
+                assert.deepEqual(await save(task, multiple, original), saved);
+                assert.deepEqual(operations, []);
+            });
+
+            QUnit.test("manual to scheduled, replace and remove the last rule without rewriting service", async assert => {
+                const original = await edit();
+                await save(task, multiple, original);
+                assert.true(state.active);
+                await save(task, rules, await edit());
+                assert.deepEqual((await edit()).timer.rules, rules);
+                await save(task, [], await edit());
+                assert.strictEqual((await edit()).timer, null);
+                assert.strictEqual(tags.get(unit), original.tag);
+                assert.false(files.has(path));
+                assert.false(files.has(link));
+            });
+
+            QUnit.test("service-only edit preserves active timer, file and trigger history", async assert => {
+                const tag = existing();
+                state.keepHistory = true;
+                await save(edited, [{ frequency: "daily", time: "2:00" }], await edit());
+                assert.deepEqual(operations, ["Subscribe", "StopUnit", "service", "Reload", "StartUnit"]);
+                assert.strictEqual(tags.get(path), tag);
+                assert.strictEqual(state.last, 12345);
+                assert.true(state.stamp);
+                assert.true(state.active);
+            });
+
+            for (const enabled of [false, true]) {
+                QUnit.test("inactive service-only and schedule edits preserve enablement " + enabled, async assert => {
+                    existing(enabled, false);
+                    await save(edited, rules, await edit());
+                    assert.deepEqual(operations, ["service", "Reload"]);
+                    await save(edited, replacement, await edit());
+                    assert.false(operations.includes("StartUnit"));
+                    assert.false(state.active);
+                    assert.strictEqual(state.enabled, enabled);
+                });
+            }
+
+            for (const schedules of [multiple, []]) {
+                QUnit.test("combined edit with " + (schedules.length ? "replacement" : "removal"), async assert => {
+                    existing();
+                    assert.deepEqual(await save(edited, schedules, await edit()), { ...saved, ...edited });
+                    assert.deepEqual(operations.slice(0, 4), ["Subscribe", "StopUnit", "service", "Reload"]);
+                    assert.deepEqual((await edit()).timer?.rules ?? [], schedules);
+                    assert.strictEqual(state.active, schedules.length > 0);
+                });
+            }
+
+            QUnit.test("invalid, incomplete, duplicate and overlapping drafts have no side effects", async assert => {
+                existing();
+                const original = await edit();
+                for (const invalid of [{ frequency: "weekly", weekdays: [], time: "12:00" },
+                    { frequency: "monthly", day: "", time: "09:00" }, { frequency: "daily", time: "2:00" },
+                    { frequency: "hourly", minute: "" }, { frequency: "daily", time: "25:00" }]) {
+                    await assert.rejects(save(task, [...rules, invalid]), hasProblem("invalid-task"));
+                    await assert.rejects(save(edited, [...rules, invalid], original), hasProblem("invalid-task"));
+                }
+                await assert.rejects(save({ ...task, destination: "/旅行/sub" }, replacement, original), hasProblem("invalid-task"));
+                await assert.rejects(save({ ...task, name: "" }, rules, original));
+                assert.deepEqual(operations, []);
+                assert.true(state.active);
+            });
+
+            QUnit.test("missing inspection permissions and newly appeared timers never imply manual", async assert => {
+                const original = await edit();
+                metadata.set(path, new Error("Denied"));
+                await assert.rejects(edit(), hasProblem("unsupported-task"));
+                await assert.rejects(save(edited, [], original));
+                metadata.delete(path);
+                existing();
+                await assert.rejects(save(edited, [], original));
+                assert.deepEqual(operations, []);
+            });
+
+            for (const kind of ["service", "timer", "deleted timer"]) {
+                QUnit.test("reject an external change to the " + kind, async assert => {
+                    existing();
+                    const original = await edit();
+                    if (kind === "deleted timer") {
+                        files.delete(path);
+                        state.loaded = state.active = false;
+                        setEnabled(false);
+                    } else {
+                        tags.set(kind === "timer" ? path : unit, "different");
+                    }
+                    await assert.rejects(save(edited, replacement, original), hasProblem("change-conflict"));
+                    await assert.rejects(save(edited, [], original), hasProblem("change-conflict"));
+                    assert.deepEqual(operations, []);
+                });
+            }
+
+            QUnit.test("service starts during timer stop, no write or automatic restart", async assert => {
+                existing();
+                state.serviceStarted = true;
+                const result = await save(edited, replacement, await edit());
+                assert.ok(result.title);
+                assert.notOk(result.retry);
+                assert.deepEqual(operations, ["Subscribe", "StopUnit"]);
+            });
+
+            QUnit.test("concurrent scheduling submissions cannot both publish", async assert => {
+                const original = await edit();
+                const first = save(task, rules, original);
+                await assert.rejects(save(task, rules, original), hasProblem("task-busy"));
+                await first;
+                assert.strictEqual(operations.filter(op => op === "StartUnit").length, 1);
+            });
+
+            QUnit.test("activation failure offers explicit recovery of the same task, once", async assert => {
+                state.fail = "StartUnit";
+                const result = await create(multiple);
+                assert.strictEqual(result.id, saved.id);
+                assert.ok(result.title);
+                assert.deepEqual(result.retry.recovery.rules, multiple);
+                assert.strictEqual(result.detail, "The timer is inactive.");
+                const tag = tags.get(unit);
+                state.fail = undefined;
+                operations.length = 0;
+                assert.deepEqual(await save(task, multiple, result.retry), saved);
+                assert.deepEqual(operations, ["Subscribe", "StartUnit"]);
+                assert.strictEqual(tags.get(unit), tag);
+            });
+
+            QUnit.test("explicit retry refuses an externally disabled timer", async assert => {
+                state.fail = "StartUnit";
+                const result = await create(rules);
+                state.fail = undefined;
+                setEnabled(false);
+                operations.length = 0;
+                const conflict = await save(task, rules, result.retry);
+                assert.strictEqual(conflict.detail, "The timer is disabled.");
+                assert.notOk(conflict.retry);
+                assert.deepEqual(operations, []);
+            });
+
+            QUnit.test("a failed timer preflight can be retried without creating another service", async assert => {
+                state.linkError = new Error("Unavailable");
+                const partial = await create(rules);
+                assert.strictEqual(partial.retry.task.id, saved.id);
+                assert.strictEqual(partial.retry.timer, null);
+                state.linkError = undefined;
+                assert.deepEqual(await save(task, rules, partial.retry), saved);
+                assert.strictEqual(operations.filter(op => op === "service").length, 1);
+            });
+
+            QUnit.test("a service verification failure never reaches timer activation", async assert => {
+                overrides = ["/unverified.conf"];
+                const partial = await create(rules);
+                assert.strictEqual(partial.id, saved.id);
+                assert.notOk(partial.retry);
+                assert.deepEqual(operations, ["service"]);
+            });
+
+            QUnit.test("manual to scheduled with changed service on older systemd", async assert => {
+                state.supported = false;
+                const original = await edit();
+                assert.deepEqual(await save(edited, multiple, original), { ...saved, ...edited });
+                assert.deepEqual(operations.slice(0, 2), ["service", "Reload"]);
+                assert.false(files.get(path).includes("DeferReactivation"));
+                assert.true(state.active);
+            });
+
+            QUnit.test("an external disable while updating settings prevents a restart", async assert => {
+                existing();
+                afterCall("Reload", () => setEnabled(false));
+                const partial = await save(edited, rules, await edit());
+                assert.strictEqual(partial.detail, "The timer is disabled.");
+                assert.notOk(partial.retry);
+                assert.false(operations.includes("StartUnit"));
+            });
+
+            QUnit.test("a lost reply after publication never authorizes an automatic retry", async assert => {
+                const file = cockpit.file;
+                cockpit.file = name => name !== path ? file(name) : {
+                    ...file(name),
+                    replace(content, tag) {
+                        file(name).replace(content, tag);
+                        throw new Error("Disconnected");
+                    },
+                };
+                const partial = await create(rules);
+                assert.strictEqual(partial.id, saved.id);
+                assert.notOk(partial.retry);
+                assert.true(files.has(path));
+                assert.deepEqual(operations, ["service"]);
+            });
+
+            QUnit.test("partial update binds recovery to the new service tag", async assert => {
+                existing();
+                state.fail = "EnableUnitFiles";
+                const result = await save(edited, multiple, await edit());
+                assert.ok(result.title);
+                assert.strictEqual(result.retry.recovery.serviceTag, tags.get(unit));
+                state.fail = undefined;
+                assert.deepEqual(await save(edited, multiple, result.retry), { ...saved, ...edited });
+                assert.strictEqual(operations.filter(op => op === "service").length, 1);
+            });
+
+            QUnit.test("an external change to the stopped timer prevents the service write", async assert => {
+                existing();
+                afterCall("StopUnit", () => tags.set(path, "external"));
+                const partial = await save(edited, rules, await edit());
+                assert.notOk(partial.retry);
+                assert.deepEqual(operations, ["Subscribe", "StopUnit"]);
+                assert.strictEqual(tags.get(path), "external");
+            });
+
+            QUnit.test("a service-only retry preserves history after a failed timer restart", async assert => {
+                existing();
+                state.keepHistory = true;
+                state.fail = "StartUnit";
+                const partial = await save(edited, rules, await edit());
+                state.fail = undefined;
+                assert.deepEqual(await save(edited, rules, partial.retry), { ...saved, ...edited });
+                assert.true(state.stamp);
+                assert.strictEqual(state.last, 12345);
+                assert.strictEqual(operations.filter(op => op === "service").length, 1);
+            });
+
+            QUnit.test("partial removal reports deletion and never recreates a task", async assert => {
+                existing();
+                state.failReload = 2;
+                const result = await save(task, [], await edit());
+                assert.ok(result.title.includes("removed"));
+                assert.notOk(result.retry);
+                assert.false(files.has(path));
+                assert.false(operations.includes("StartUnit"));
+            });
         });
 
         for (const supported of [true, false]) {

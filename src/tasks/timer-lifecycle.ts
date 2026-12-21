@@ -5,7 +5,7 @@ import type cockpit from "cockpit";
 import { manager, root, subscribeManager, unitJob } from "./task-execution.js";
 import {
     checkId, checkTag, checkTimerLinks, createTimer, errorMessage, inspectTimer, loadTimer, removeTimer,
-    type SavedTask, taskError, type TaskStorage, timerConfiguration, timerNeedsReload, timerObject, updateTimer, verifyScheduleTask,
+    type SavedTask, taskError, type TaskStorage, timerConfiguration, timerNeedsReload, timerObject, updateTimer, verifyScheduleTask, writeService,
 } from "./task-storage.js";
 import { parseTimer, type Schedule, timerName } from "./timers.js";
 
@@ -30,6 +30,11 @@ function matchesRecovery(timer: Timer, { expected }: ScheduleRecovery) {
         timer.unitFileState === (expected === "reload" ? "disabled" : expected);
 }
 
+interface ServiceEdit {
+    tag: cockpit.FileTag;
+    content?: string;
+}
+
 type ScheduleChange =
     | { kind: "create"; rules: readonly Schedule[] }
     | { kind: "replace"; tag: cockpit.FileTag; rules: readonly Schedule[]; recovery?: ScheduleRecovery }
@@ -38,6 +43,7 @@ type ScheduleChange =
 // A null outcome means a request was sent but its result is uncertain.
 export interface ScheduleProgress {
     step: string;
+    service?: Awaited<ReturnType<typeof writeService>>;
     published: boolean | null;
     enabled: boolean | null;
     jobResult?: string | null;
@@ -63,7 +69,17 @@ async function cleanHistory(bus: cockpit.DBusClient, name: string, progress: Sch
     progress.cleaned = true;
 }
 
-async function stopAndUnload(storage: TaskStorage, id: string, current: Timer, verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
+async function verifyStopped(storage: TaskStorage, id: string, current: Timer) {
+    const name = timerName(`cockpit-rsync-${id}.service`);
+    await checkTimerLinks(storage, name, current.unitFileState === "enabled");
+    const stopped = await inspectTimer(storage, id, "after");
+    if (stopped?.tag !== current.tag || stopped.unitFileState !== current.unitFileState ||
+        stopped.activeState !== "inactive" || stopped.subState !== "dead")
+        throw taskError("change-conflict", "Cannot confirm the original timer is stopped");
+    return stopped;
+}
+
+async function stopTimer(storage: TaskStorage, id: string, current: Timer, verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
     const { bus } = storage;
     const name = timerName(`cockpit-rsync-${id}.service`);
     const enabled = current.unitFileState === "enabled";
@@ -71,6 +87,7 @@ async function stopAndUnload(storage: TaskStorage, id: string, current: Timer, v
         progress.step = "stop";
         await subscribeManager(bus);
         await checkTimerLinks(storage, name, enabled);
+        await verifyService();
         const beforeStop = await inspectTimer(storage, id, "after");
         if (beforeStop?.tag !== current.tag || beforeStop.unitFileState !== current.unitFileState ||
             beforeStop.activeState !== current.activeState || beforeStop.subState !== current.subState)
@@ -80,17 +97,18 @@ async function stopAndUnload(storage: TaskStorage, id: string, current: Timer, v
         if (progress.stopResult !== "done")
             throw new Error(`Timer stop job ${progress.stopResult}`);
         progress.step = "verify-stopped";
-        const stopped = await inspectTimer(storage, id, "after");
-        if (stopped?.tag !== current.tag || stopped.unitFileState !== current.unitFileState ||
-            stopped.activeState !== "inactive" || stopped.subState !== "dead")
-            throw taskError("change-conflict", "Cannot confirm the original timer stopped");
-        if (progress.recovery)
-            progress.recovery.expected = enabled ? "enabled" : "disabled";
-        await verifyService();
     }
+    await verifyService();
+    await verifyStopped(storage, id, current);
+    if (progress.recovery)
+        progress.recovery.expected = enabled ? "enabled" : "disabled";
+}
 
+async function unloadTimer(storage: TaskStorage, id: string, current: Timer, verifyService: () => Promise<unknown>, progress: ScheduleProgress) {
+    const { bus } = storage;
+    const name = timerName(`cockpit-rsync-${id}.service`);
     await cleanHistory(bus, name, progress);
-    if (enabled) {
+    if (current.unitFileState === "enabled") {
         progress.step = "disable";
         await checkTimerLinks(storage, name, true);
         if (!await loadTimer(storage, id, { tag: current.tag }))
@@ -118,6 +136,9 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
     const { bus, directory } = storage;
     const { id, target } = intent;
     const name = timerName(`cockpit-rsync-${id}.service`);
+    // An enabled timer stopped for a service edit (or a failed start)
+    // can resume directly without discarding its persistent trigger history.
+    const resume = intent.expected === "enabled";
     const reload = async () => {
         intent.expected = "reload";
         await bus.call(root, manager, "Reload", []);
@@ -125,7 +146,7 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
     };
     const verify = async () => {
         const active = intent.expected === "active";
-        const timer = await inspectTimer(storage, id, active ? "after" : "before");
+        const timer = await inspectTimer(storage, id, active || resume ? "after" : "before");
         if (!timer || timer.tag !== written.tag || timer.deferReactivation !== written.deferReactivation)
             throw taskError("change-conflict", "Timer changed during activation");
         if (!matchesRecovery(timer, intent))
@@ -135,6 +156,15 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
         return timer;
     };
 
+    if (resume) {
+        if (progress.stopResult !== "done")
+            await subscribeManager(bus);
+        await verifyService();
+        await verify();
+        await checkTimerLinks(storage, name, true);
+        await startTimer(bus, name, intent, progress);
+        return await verify();
+    }
     if (progress.published)
         await reload();
     let fresh = await verify();
@@ -145,6 +175,7 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
         await reload();
         fresh = await verify();
     }
+    await verifyService();
     if (target === "disabled") {
         await checkTimerLinks(storage, name, false);
         return fresh;
@@ -173,6 +204,11 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
     if (target !== "active")
         return ready;
 
+    await startTimer(bus, name, intent, progress);
+    return await verify();
+}
+
+async function startTimer(bus: cockpit.DBusClient, name: string, intent: ScheduleRecovery, progress: ScheduleProgress) {
     progress.step = "start";
     progress.jobResult = null;
     progress.jobResult = await unitJob(bus, name, "StartUnit");
@@ -180,12 +216,11 @@ async function finishSchedule(storage: TaskStorage, intent: ScheduleRecovery, wr
         throw new Error(`Timer start job ${progress.jobResult}`);
     progress.step = "verify-active";
     intent.expected = "active";
-    return await verify();
 }
 
-function changeSchedule(storage: TaskStorage, task: SavedTask, change: Extract<ScheduleChange, { kind: "remove" }>): Promise<null>;
-function changeSchedule(storage: TaskStorage, task: SavedTask, change: Exclude<ScheduleChange, { kind: "remove" }>): Promise<Timer>;
-async function changeSchedule(storage: TaskStorage, task: SavedTask, change: ScheduleChange) {
+function changeSchedule(storage: TaskStorage, task: SavedTask, change: Extract<ScheduleChange, { kind: "remove" }>, edit?: ServiceEdit): Promise<null>;
+function changeSchedule(storage: TaskStorage, task: SavedTask, change: Exclude<ScheduleChange, { kind: "remove" }>, edit?: ServiceEdit): Promise<Timer>;
+async function changeSchedule(storage: TaskStorage, task: SavedTask, change: ScheduleChange, edit?: ServiceEdit) {
     const { id } = task;
     checkId(id);
     if (change.kind !== "create")
@@ -201,7 +236,7 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
         const defer = storage.supportsDeferReactivation === true;
         const config = change.kind === "remove" ? null : timerConfiguration(service, change.rules, defer);
         const rules = config ? parseTimer(service, config).rules : [];
-        const { serviceTag, verifyService } = await verifyScheduleTask(storage, task, config !== null);
+        let { serviceTag, verifyService } = await verifyScheduleTask(storage, task, config !== null && !edit?.content, edit?.tag);
 
         const recovery = change.kind === "replace" ? change.recovery : undefined;
         if (recovery && (recovery.id !== id || recovery.serviceTag !== serviceTag))
@@ -220,12 +255,12 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
         let target: ScheduleState = "active";
         let unchanged = false;
         if (!current) {
-            if (change.kind === "remove") {
+            if (change.kind === "remove" && !edit) {
                 await checkTimerLinks(storage, name, false);
                 return null;
             }
-            if (change.kind === "replace")
-                throw taskError("not-found", "Missing timer");
+            if (change.kind !== "create")
+                throw taskError(edit ? "change-conflict" : "not-found", "Missing timer");
             await checkTimerLinks(storage, name, "absent");
         } else {
             if (change.kind === "create")
@@ -246,16 +281,34 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
             if (config) {
                 const state = !enabled ? "disabled" : active ? "active" : "enabled";
                 target = recovery?.target ?? state;
-                unchanged = current.deferReactivation === current.supportsDeferReactivation &&
-                    timerConfiguration(service, current.rules, defer).content === config.content;
+                unchanged = timerConfiguration(service, current.rules, defer).content === config.content;
                 if (active && (recovery || unchanged))
                     checkActive(current);
-                if (unchanged && state === target)
+                if (unchanged && state === target && !edit?.content)
                     return current;
                 progress.recovery = { id, tag: current.tag, serviceTag, rules, target, expected: state };
             }
 
-            await stopAndUnload(storage, id, current, verifyService, progress);
+            await stopTimer(storage, id, current, verifyService, progress);
+            if (edit?.content) {
+                // Publish only while the original timer is stopped. Verify both units
+                // again after Reload before touching history or resuming the timer.
+                progress.step = "service";
+                progress.service = await writeService(storage, id, serviceTag, edit.content);
+                if ("error" in progress.service)
+                    throw taskError("unsupported-task", progress.service.error);
+                ({ serviceTag, verifyService } = await verifyScheduleTask(storage, progress.service.task, false, progress.service.tag));
+                if (progress.recovery)
+                    progress.recovery.serviceTag = serviceTag;
+            }
+            if (unchanged && progress.recovery && target === "active" && enabled)
+                return await finishSchedule(storage, progress.recovery, current, verifyService, progress);
+            if (edit?.content) {
+                const stopped = await verifyStopped(storage, id, current);
+                if (unchanged)
+                    return stopped;
+            }
+            await unloadTimer(storage, id, current, verifyService, progress);
 
             if (change.kind === "remove") {
                 progress.step = "remove";
@@ -313,16 +366,16 @@ async function changeSchedule(storage: TaskStorage, task: SavedTask, change: Sch
     }
 }
 
-export function activateTimer(storage: TaskStorage, task: SavedTask, rules: readonly Schedule[]) {
-    return changeSchedule(storage, task, { kind: "create", rules });
+export function activateTimer(storage: TaskStorage, task: SavedTask, rules: readonly Schedule[], serviceTag?: cockpit.FileTag) {
+    return changeSchedule(storage, task, { kind: "create", rules }, serviceTag === undefined ? undefined : { tag: serviceTag });
 }
 
-export function replaceSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag, rules: readonly Schedule[]) {
-    return changeSchedule(storage, task, { kind: "replace", tag, rules });
+export function replaceSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag, rules: readonly Schedule[], edit?: ServiceEdit) {
+    return changeSchedule(storage, task, { kind: "replace", tag, rules }, edit);
 }
 
-export function removeSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag) {
-    return changeSchedule(storage, task, { kind: "remove", tag });
+export function removeSchedule(storage: TaskStorage, task: SavedTask, tag: cockpit.FileTag, edit?: ServiceEdit) {
+    return changeSchedule(storage, task, { kind: "remove", tag }, edit);
 }
 
 // Explicit caller action only. Recheck both tags and the requested schedule before restoring intent.

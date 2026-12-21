@@ -95,6 +95,19 @@ export function matchesTimerCalendar(rules: readonly Schedule[], entries: unknow
     return expected.every((value, i) => value === actual[i]);
 }
 
+function scheduleExpressions(rules: readonly Schedule[]) {
+    const expressions = new Set(Array.from(rules, calendar));
+    return expressions.size === rules.length ? expressions : null;
+}
+
+export function scheduleIssue(rules: readonly Schedule[]) {
+    try {
+        return scheduleExpressions(rules) ? null : "duplicate";
+    } catch {
+        return "incomplete";
+    }
+}
+
 export function serializeTimer(service: string, rules: readonly Schedule[], deferReactivation: boolean): TimerFile | null {
     const name = timerName(service);
     if (!Array.isArray(rules) || typeof deferReactivation !== "boolean")
@@ -102,13 +115,9 @@ export function serializeTimer(service: string, rules: readonly Schedule[], defe
     if (!rules.length)
         return null;
 
-    const expressions = new Set<string>();
-    for (const rule of rules) {
-        const expression = calendar(rule);
-        if (expressions.has(expression))
-            throw new Error("Duplicate schedule");
-        expressions.add(expression);
-    }
+    const expressions = scheduleExpressions(rules);
+    if (!expressions)
+        throw new Error("Duplicate schedule");
     const content = `${taskMarker}${timerFormat}
 
 [Timer]

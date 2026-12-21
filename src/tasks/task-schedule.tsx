@@ -34,6 +34,10 @@ export interface ScheduleRule {
     time: string;
 }
 
+export function scheduleRule(id: number, rule?: Schedule): ScheduleRule {
+    return { id, frequency: "daily", minute: 0, day: 1, weekdays: ["Mon"], time: "02:00", ...rule };
+}
+
 const weekdayLabels = (): Record<string, string> => ({
     Mon: _("Monday"),
     Tue: _("Tuesday"),
@@ -152,7 +156,8 @@ const ScheduleFields = ({ rule, update, disabled }: {
     );
 };
 
-export const TaskSchedule = ({ rules, setRules, disabled }: {
+export const TaskSchedule = ({ rules, setRules, disabled, duplicate }: {
+    duplicate: boolean;
     rules: ScheduleRule[];
     setRules: React.Dispatch<React.SetStateAction<ScheduleRule[]>>;
     disabled: boolean;
@@ -161,7 +166,7 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
     const multiple = rules.length > 1;
     const add = () => {
         const id = manual ? 0 : rules[rules.length - 1].id + 1;
-        setRules([...rules, { id, frequency: "daily", minute: 0, day: 1, weekdays: ["Mon"], time: "02:00" }]);
+        setRules([...rules, scheduleRule(id)]);
     };
 
     const remove = (index: number) => {
@@ -244,10 +249,7 @@ export const TaskSchedule = ({ rules, setRules, disabled }: {
                     </List>
                     <FormHelper fieldId="task-zone" helperText={_("Times use the server’s local time zone.")} />
                 </Flex>
-                <FormHelper
-                    fieldId="task-schedule-warning" variant="warning"
-                    helperText={_("Scheduled tasks cannot be saved yet. Remove all schedules to save this task.")}
-                />
+                <FormHelper fieldId="task-schedule" helperTextInvalid={duplicate && _("Remove or change duplicate schedules.")} />
             </FormGroup>}
         </FormSection>
     );
