@@ -75,3 +75,79 @@ jobs:
             cockpit-rsync-${{ env.VERSION }}.tar.xz
             cockpit-rsync-node-${{ env.VERSION }}.tar.xz
           if-no-files-found: error
+
+  rpm:
+    needs: source
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: fedora:44
+            release: '1'
+            systemd: '252.3'
+            artifact: rpm
+          - image: almalinux:9
+            release: 1.el9
+            systemd: 252-18
+            artifact: rpm-el9
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      RPM: cockpit-rsync-${{ inputs.version }}-${{ matrix.release }}.noarch.rpm
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cockpit-rsync-${{ env.VERSION }}-source
+
+      - name: Build binary RPM
+        run: |
+          deps=()
+          options=()
+          if [[ -n $(rpm --eval '%{?fedora}') ]]; then
+            deps=(nodejs nodejs-esbuild)
+            # Omit the standalone release suffix but keep the Fedora frontend rebuild.
+            options=(--define 'dist %{nil}')
+          fi
+          dnf -y --setopt=install_weak_deps=False install rpm-build redhat-rpm-config \
+            make gettext libappstream-glib tar xz gzip findutils diffutils cpio "${deps[@]}"
+
+          sha256sum "cockpit-rsync-$VERSION.tar.xz" "cockpit-rsync-node-$VERSION.tar.xz"
+          tar -xJf "cockpit-rsync-$VERSION.tar.xz"
+          rpmbuild -bb --define "_topdir $PWD" --define "_sourcedir $PWD" \
+            "${options[@]}" cockpit-rsync/cockpit-rsync.spec
+
+      - name: Validate binary RPM
+        run: |
+          package="RPMS/noarch/$RPM"
+          test -s "$package"
+          rpm -K --nosignature "$package"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm' "$package")" = "$RPM"
+
+          # Compare every runtime requirement except RPM's own format capabilities.
+          printf '%s\n' 'cockpit-bridge >= 318' coreutils python3 'rsync >= 3.2.4' \
+            'systemd >= ${{ matrix.systemd }}' | sort > expected
+          rpm -qpR "$package" | grep -v '^rpmlib(' | sort | diff -u expected -
+          rpm -qpl "$package" | tee files
+          if grep -E '\.map(\.gz)?$' files; then exit 1; fi
+
+          mkdir payload
+          rpm2cpio "$package" | (cd payload && cpio -id --quiet)
+          share=payload/usr/share
+          app="$share/cockpit/rsync"
+          test -s "$app/index.html"
+          gzip -t "$app/index.js.gz" "$app/index.css.gz"
+          cmp cockpit-rsync/dist/manifest.json "$app/manifest.json"
+          appstream-util validate-relax --nonet "$share"/metainfo/*.metainfo.xml
+          for file in LICENSE LICENSES/GPL-3.0.txt THIRD-PARTY-NOTICES.txt; do
+            cmp "cockpit-rsync/$file" "$share/licenses/cockpit-rsync/${file##*/}"
+          done
+          test -s "$share/licenses/cockpit-rsync/index.js.LEGAL.txt"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cockpit-rsync-${{ env.VERSION }}-${{ matrix.artifact }}
+          path: RPMS/noarch/${{ env.RPM }}
+          if-no-files-found: error
