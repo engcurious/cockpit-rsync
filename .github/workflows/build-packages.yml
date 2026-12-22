@@ -213,3 +213,117 @@ jobs:
           name: cockpit-rsync-${{ env.VERSION }}-deb
           path: ${{ env.DEB }}
           if-no-files-found: error
+
+  test-rpm:
+    name: Install — ${{ matrix.distro }}
+    needs: rpm
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: Fedora 44, image: 'fedora:44', artifact: rpm }
+          - { distro: Fedora 45, image: 'fedora:45', artifact: rpm }
+          - { distro: AlmaLinux 10, image: 'almalinux:10', artifact: rpm }
+          - { distro: Rocky Linux 10, image: 'rockylinux/rockylinux:10', artifact: rpm }
+          - { distro: AlmaLinux 9, image: 'almalinux:9', artifact: rpm-el9 }
+          - { distro: Rocky Linux 9, image: 'rockylinux/rockylinux:9', artifact: rpm-el9 }
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cockpit-rsync-${{ env.VERSION }}-${{ matrix.artifact }}
+
+      - &prepare-units
+        name: Create existing user service and timer
+        run: |
+          useradd -m rsync-test
+          units=/home/rsync-test/.config/systemd/user
+          mkdir -p "$units"
+          task="$units/cockpit-rsync-12345678-1234-4321-8123-123456789abc"
+          printf '[Service]\nType=oneshot\nExecStart=/usr/bin/rsync /tmp/src/ /tmp/dst/\n' > "$task.service"
+          printf '[Timer]\nOnCalendar=daily\n' > "$task.timer"
+          chown -R rsync-test /home/rsync-test/.config
+          sha256sum "$task.service" "$task.timer" > user-units
+
+      - name: Install and verify RPM
+        run: |
+          # Only the local build is unsigned. Keep repository verification enabled.
+          dnf -y --setopt=localpkg_gpgcheck=0 --setopt=install_weak_deps=False install ./cockpit-rsync-*.noarch.rpm
+          rpm -q cockpit-rsync cockpit-bridge rsync systemd python3
+          test "$(rpm -q --qf '%{VERSION}' cockpit-rsync)" = "$VERSION"
+          rpm -V cockpit-rsync
+          dnf check
+
+      - &check-installed
+        name: Verify installed assets and user units
+        run: |
+          app=/usr/share/cockpit/rsync
+          test -s "$app/index.html"
+          test -s "$app/manifest.json"
+          gzip -t "$app/index.js.gz" "$app/index.css.gz"
+          test -s /usr/share/metainfo/io.github.engcurious.cockpit_rsync.metainfo.xml
+          sha256sum -c user-units
+
+      - name: Remove RPM
+        run: |
+          dnf -y remove cockpit-rsync
+          if rpm -q cockpit-rsync; then exit 1; fi
+          dnf check
+
+      - &check-removed
+        name: Verify removal and user units
+        run: |
+          test ! -e /usr/share/cockpit/rsync
+          test ! -e /usr/share/metainfo/io.github.engcurious.cockpit_rsync.metainfo.xml
+          sha256sum -c user-units
+
+  test-deb:
+    name: Install — ${{ matrix.distro }}
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: Debian 13, image: 'debian:13' }
+          - { distro: Ubuntu 24.04, image: 'ubuntu:24.04', apt_args: '-t noble-backports' }
+          - { distro: Ubuntu 26.04, image: 'ubuntu:26.04' }
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cockpit-rsync-${{ env.VERSION }}-deb
+
+      - *prepare-units
+      - name: Install and verify DEB
+        run: |
+          apt-get update --error-on=any
+          apt-get install -y --no-install-recommends ${{ matrix.apt_args }} "./cockpit-rsync_${VERSION}-1_all.deb"
+          dpkg-query -W cockpit-rsync cockpit-bridge rsync systemd python3
+          dpkg-query -s cockpit-rsync > status
+          grep -Fx 'Status: install ok installed' status
+          grep -Fx "Version: $VERSION-1" status
+          dpkg --verify cockpit-rsync | tee verification
+          test ! -s verification
+          apt-get check
+
+      - *check-installed
+      - name: Remove DEB
+        run: |
+          apt-get remove -y cockpit-rsync
+          if dpkg-query -W cockpit-rsync; then exit 1; fi
+          apt-get check
+
+      - *check-removed
