@@ -1,0 +1,77 @@
+name: Build packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable release version (e.g. 1.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/cockpit-project/tasks:latest
+      options: --user root
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Validate version
+        shell: bash
+        run: |
+          if [[ ! $VERSION =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "Expected a dotted numeric version such as 1.1 or 1.1.2" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '^22.22.2'
+
+      - name: Build source archives
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make VERSION="$VERSION" dist node-cache
+
+      - name: Validate source archives
+        run: |
+          check=$(mktemp -d)
+          for archive in "cockpit-rsync-$VERSION.tar.xz" "cockpit-rsync-node-$VERSION.tar.xz"; do
+            test -s "$archive"
+            tar -xJf "$archive" -C "$check"
+          done
+
+          for file in LICENSE LICENSES/GPL-3.0.txt THIRD-PARTY-NOTICES.txt; do
+            cmp "$file" "$check/cockpit-rsync/$file"
+          done
+          cmp THIRD-PARTY-NOTICES.txt "$check/node_modules/THIRD-PARTY-NOTICES.txt"
+
+          cd "$check/cockpit-rsync"
+          test -s dist/index.html
+          test -s dist/manifest.json
+          test -s dist/index.js.LEGAL.txt
+          gzip -t dist/index.js.gz dist/index.css.gz
+          grep -Fx "Version: $VERSION" cockpit-rsync.spec
+          head -n 1 packaging/debian/changelog | grep -F "cockpit-rsync ($VERSION-1)"
+          test -x packaging/debian/rules
+          test -s packaging/debian/control
+          test -s packaging/debian/copyright
+          test -s packaging/debian/source/format
+          node -e 'for (const name of Object.keys(require("./package.json").dependencies))
+            require("../node_modules/" + name + "/package.json")'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cockpit-rsync-${{ env.VERSION }}-source
+          path: |
+            cockpit-rsync-${{ env.VERSION }}.tar.xz
+            cockpit-rsync-node-${{ env.VERSION }}.tar.xz
+          if-no-files-found: error
