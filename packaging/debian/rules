@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+
+pkgdir = debian/cockpit-rsync/usr/share
+
+%:
+	dh $@
+
+# Keep the production dist/ from the release archive. Upstream check boots a VM.
+override_dh_auto_clean:
+	rm -f po/LINGUAS
+
+override_dh_auto_build:
+
+override_dh_auto_test:
+
+override_dh_auto_install:
+	test -s dist/index.js.gz && test -s dist/index.css.gz
+	# Ignore the frontend build stamp so make install cannot trigger npm or git.
+	$(MAKE) -o runtime-npm-modules.txt install PREFIX=/usr DESTDIR="$(CURDIR)/debian/cockpit-rsync"
+	find $(pkgdir)/cockpit/rsync -name '*.map' -delete
+	rm -r $(pkgdir)/licenses
+
+execute_after_dh_installdocs:
+	echo >> $(pkgdir)/doc/cockpit-rsync/copyright
+	cat THIRD-PARTY-NOTICES.txt dist/*.LEGAL.txt >> $(pkgdir)/doc/cockpit-rsync/copyright

@@ -1,0 +1,21 @@
+Source: cockpit-rsync
+Section: admin
+Priority: optional
+Maintainer: engcurious <ildar@engcurious.com>
+Build-Depends: debhelper-compat (= 13), gettext
+Standards-Version: 4.7.3
+Rules-Requires-Root: no
+Homepage: https://github.com/engcurious/cockpit-rsync
+
+Package: cockpit-rsync
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends},
+         cockpit-bridge (>= 318),
+         rsync (>= 3.2.4),
+         python3,
+         systemd (>= 252.3)
+Description: Cockpit component for file synchronization with rsync
+ Create, preview and run file synchronization tasks from the Cockpit
+ web console. Schedule recurring tasks using systemd user services
+ and timers.
