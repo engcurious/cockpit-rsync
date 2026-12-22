@@ -327,3 +327,44 @@ jobs:
           apt-get check
 
       - *check-removed
+
+  prepare-release:
+    name: Prepare release
+    needs: [test-rpm, test-deb]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cockpit-rsync-${{ env.VERSION }}-{source,rpm,rpm-el9,deb}
+          merge-multiple: true
+          path: release
+
+      - name: Verify release files and generate checksums
+        working-directory: release
+        shell: bash
+        run: |
+          expected=(
+            "cockpit-rsync-$VERSION-1.el9.noarch.rpm"
+            "cockpit-rsync-$VERSION-1.noarch.rpm"
+            "cockpit-rsync-$VERSION.tar.xz"
+            "cockpit-rsync-node-$VERSION.tar.xz"
+            "cockpit-rsync_${VERSION}-1_all.deb"
+          )
+          shopt -s dotglob nullglob
+          actual=(*)
+          test "${#actual[@]}" -eq "${#expected[@]}"
+          for file in "${expected[@]}"; do
+            [[ -f $file && -s $file && ! -L $file ]]
+          done
+
+          sha256sum "${expected[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cockpit-rsync-${{ env.VERSION }}-release
+          path: release/
+          if-no-files-found: error
