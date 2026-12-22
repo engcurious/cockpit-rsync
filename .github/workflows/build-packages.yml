@@ -86,7 +86,7 @@ jobs:
             release: '1'
             systemd: '252.3'
             artifact: rpm
-          - image: almalinux:9
+          - image: registry.access.redhat.com/ubi9/ubi:latest
             release: 1.el9
             systemd: 252-18
             artifact: rpm-el9
